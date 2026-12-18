@@ -1,0 +1,110 @@
+// GENESIS desktop demo. Every pixel is drawn by guest code into the
+// virtual 320x200 framebuffer, then published with GFX_FLUSH.
+use std;
+use gfx;
+
+fn shadow_window(x: int, y: int, w: int, h: int, title: ptr, accent: int) {
+    fill_rect(x + 4, y + 4, w, h, 0x050a12);
+    fill_rect(x, y, w, h, 0x0c1826);
+    frame_rect(x, y, w, h, 0x6fa8c8, 1);
+    fill_rect(x + 1, y + 1, w - 2, 13, accent);
+    draw_text(x + 5, y + 4, title, 0xffffff, 1);
+    fill_rect(x + 1, y + 14, w - 2, 1, 0x6fa8c8);
+}
+
+fn desktop_icon(x: int, y: int, color: int, label: ptr) {
+    fill_rect(x + 2, y + 2, 24, 22, 0x040910);
+    fill_rect(x, y, 24, 22, color);
+    frame_rect(x, y, 24, 22, 0xcfe8ff, 1);
+    fill_rect(x + 5, y + 5, 14, 2, 0xffffff);
+    fill_rect(x + 5, y + 10, 10, 2, 0xffffff);
+    draw_text(x - 4, y + 25, label, 0xe8f4ff, 1);
+}
+
+fn draw_clock(cx: int, cy: int, r: int) {
+    draw_circle_fill(cx, cy, r, 0x10293d);
+    draw_circle_fill(cx, cy, r - 2, 0x08131e);
+    // hour marks
+    for i in 0..12 {
+        let mut a: int = i * 30;
+        let mut x: int = cx;
+        let mut y: int = cy;
+        if a == 0 { y = cy - r + 5; }
+        if a == 90 { x = cx + r - 5; }
+        if a == 180 { y = cy + r - 5; }
+        if a == 270 { x = cx - r + 5; }
+        if a == 30 { x = cx + 9; y = cy - 17; }
+        if a == 60 { x = cx + 17; y = cy - 9; }
+        if a == 120 { x = cx + 17; y = cy + 9; }
+        if a == 150 { x = cx + 9; y = cy + 17; }
+        if a == 210 { x = cx - 9; y = cy + 17; }
+        if a == 240 { x = cx - 17; y = cy + 9; }
+        if a == 300 { x = cx - 17; y = cy - 9; }
+        if a == 330 { x = cx - 9; y = cy - 17; }
+        fill_rect(x - 1, y - 1, 2, 2, 0x9fd3ff);
+    }
+    draw_line(cx, cy, cx, cy - 16, 0xffffff);
+    draw_line(cx, cy, cx + 12, cy + 7, 0xffffff);
+    draw_line(cx, cy, cx + 17, cy - 12, 0xff6b6b);
+    fill_rect(cx - 2, cy - 2, 5, 5, 0xffffff);
+}
+
+fn main() -> int {
+    // Wallpaper.
+    gradient_v(0x081629, 0x164a5a);
+    // Decorative sun and horizon.
+    draw_circle_fill(272, 150, 34, 0x1d5c6c);
+    draw_circle_fill(272, 150, 22, 0x28798a);
+    fill_rect(0, 166, 320, 18, 0x0b2233);
+
+    // Top panel.
+    fill_rect(0, 0, 320, 15, 0x08111e);
+    fill_rect(0, 15, 320, 1, 0x3b82b8);
+    fill_rect(5, 3, 9, 9, 0x38bdf8);
+    draw_text(19, 4, "GENESIS DESKTOP", 0xe6f6ff, 1);
+    draw_text(278, 4, "12:00", 0xe6f6ff, 1);
+
+    // Desktop icons.
+    desktop_icon(14, 32, 0x2563eb, "FILES");
+    desktop_icon(14, 72, 0x0f766e, "SHELL");
+    desktop_icon(14, 112, 0xb45309, "CALC");
+    desktop_icon(14, 152, 0x7c3aed, "GAMES");
+
+    // Terminal window.
+    shadow_window(72, 24, 148, 94, "TERMINAL", 0x1d4ed8);
+    fill_rect(74, 39, 144, 77, 0x070d14);
+    draw_text(79, 44, "GENESIS> RUN HELLO.GX", 0x7ee787, 1);
+    draw_text(79, 55, "HELLO FROM GENESIS!", 0xffffff, 1);
+    draw_text(79, 66, "GENESIS> RUN DESKTOP.GX", 0x7ee787, 1);
+    draw_text(79, 77, "GENESIS> FSCK", 0x7ee787, 1);
+    draw_text(79, 88, "FSCK: CLEAN", 0x9fd3ff, 1);
+    draw_text(79, 99, "PROGRAM RETURNED 0", 0xfbbf24, 1);
+    fill_rect(79, 109, 5, 7, 0x7ee787);
+
+    // Files window.
+    shadow_window(72, 124, 148, 56, "FILES", 0x0f766e);
+    fill_rect(74, 139, 144, 39, 0x0a1622);
+    draw_text(79, 143, "HELLO.GX      10040 B", 0xd7ecff, 1);
+    draw_text(79, 153, "DESKTOP.GX    NATIVE GUI", 0xd7ecff, 1);
+    draw_text(79, 163, "README.TXT    TEXT", 0x9fd3ff, 1);
+    fill_rect(222, 142, 2, 32, 0x3b82b8);
+
+    // Clock window.
+    shadow_window(228, 24, 80, 82, "CLOCK", 0x7c3aed);
+    draw_clock(268, 64, 25);
+
+    // Taskbar / dock.
+    fill_rect(0, 184, 320, 16, 0x08111e);
+    fill_rect(0, 184, 320, 1, 0x3b82b8);
+    fill_rect(4, 187, 34, 11, 0x1d4ed8);
+    draw_text(8, 189, "START", 0xffffff, 1);
+    fill_rect(44, 188, 1, 9, 0x3b82b8);
+    fill_rect(50, 188, 10, 9, 0x0f766e);
+    fill_rect(63, 188, 10, 9, 0xb45309);
+    fill_rect(76, 188, 10, 9, 0x7c3aed);
+    draw_text(96, 189, "GENESIS-OS 0.1", 0xbfe3ff, 1);
+    draw_text(268, 189, "320X200", 0xbfe3ff, 1);
+
+    flush();
+    return 0;
+}

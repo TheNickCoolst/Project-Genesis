@@ -1,0 +1,42 @@
+// Sorting and searching benchmark with reproducible output.
+use std;
+
+fn main() -> int {
+    let mut values: [int; 80];
+    let mut base: int = raw(addr(values));
+    for i in 0..80 {
+        write32(base + i * 4, (random() & 0x7fffffff) % 1000);
+    }
+    let mut start: int = ticks();
+    sort_ints(addr(values), 80);
+    let mut elapsed: int = ticks() - start;
+    let mut ok: bool = true;
+    let mut sum: int = 0;
+    for i in 0..80 {
+        sum += values[i];
+        if i > 0 && values[i - 1] > values[i] {
+            ok = false;
+        }
+    }
+    puts("first 12 sorted values: ");
+    for i in 0..12 {
+        print_int(values[i]);
+        putc(32);
+    }
+    println();
+    puts("checksum(sum) = ");
+    print_int(sum);
+    puts("\nsorted = ");
+    print_bool(ok);
+    puts("\ntimer delta = ");
+    print_int(elapsed);
+    puts(" ticks\n");
+    let mut at: int = search_ints(addr(values), 80, values[40]);
+    puts("linear search index of element 40 = ");
+    print_int(at);
+    println();
+    if ok {
+        return 0;
+    }
+    return 1;
+}

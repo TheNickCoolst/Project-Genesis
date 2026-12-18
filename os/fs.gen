@@ -1,0 +1,736 @@
+// GENESIS-FS: GFS1, a small contiguous-block filesystem.
+// Disk layout (512-byte blocks, filesystem starts at absolute LBA 512):
+//   block 0        superblock
+//   blocks 1..8    inode table: 128 inodes x 8 words (32 bytes)
+//   block 9        free bitmap for data blocks (1 bit per block, 1 = used)
+//   blocks 10..15  reserved
+//   blocks 16..    data blocks
+// Inode words: [kind, size, first_block, reserved, checksum, 0, 0, 0]
+//   kind: 0 free, 1 file, 2 directory
+//   size: bytes for files, entry count for directories
+// Directory entry (32 bytes = 8 words):
+//   words 0..5: up to 23 ASCII filename bytes, 4 bytes per word, zero padded
+//   word 6: child inode, word 7: child kind (0 = free slot)
+use std;
+
+const FS_LBA: int = 512;
+const GFS_MAGIC: int = 0x31465347;
+const GFS_VERSION: int = 1;
+const FS_BLOCKS: int = 2048;
+const FS_INODES: int = 128;
+const INODE_TABLE_START: int = 1;
+const BITMAP_BLOCK: int = 9;
+const DATA_START: int = 16;
+const ROOT_INODE: int = 1;
+const DIR_ENTRIES_PER_BLOCK: int = 16;
+const ENTRY_WORDS: int = 8;
+
+var secbuf: [int; 128];
+var bm: [int; 128];
+var cur_inode: [int; 8];
+
+fn fs_super_checksum() -> int {
+    let mut s: int = 0;
+    for i in 0..9 {
+        s += secbuf[i];
+    }
+    return s;
+}
+
+fn fs_mount() -> int {
+    // Returns 0 on success, 1 I/O, 2 magic, 3 version, 4 geometry, 5 checksum.
+    if blk_read(FS_LBA, addr(secbuf)) != 0 {
+        return 1;
+    }
+    if secbuf[0] != GFS_MAGIC {
+        return 2;
+    }
+    if secbuf[1] != GFS_VERSION {
+        return 3;
+    }
+    if secbuf[2] != 512 || secbuf[3] != FS_BLOCKS || secbuf[4] != FS_INODES ||
+       secbuf[5] != INODE_TABLE_START || secbuf[6] != BITMAP_BLOCK || secbuf[7] != DATA_START {
+        return 4;
+    }
+    if fs_super_checksum() != secbuf[9] {
+        return 5;
+    }
+    return 0;
+}
+
+fn inode_read(ino: int) -> int {
+    if ino < 1 || ino >= FS_INODES {
+        return 0 - 1;
+    }
+    let mut sector: int = FS_LBA + INODE_TABLE_START + ino / 16;
+    let mut base: int = (ino % 16) * 8;
+    if blk_read(sector, addr(secbuf)) != 0 {
+        return 0 - 1;
+    }
+    for k in 0..8 {
+        cur_inode[k] = secbuf[base + k];
+    }
+    let mut sum: int = cur_inode[0] + cur_inode[1] + cur_inode[2] + cur_inode[3];
+    if cur_inode[0] != 0 && sum != cur_inode[4] {
+        return 0 - 2;
+    }
+    return cur_inode[0];
+}
+
+fn inode_write(ino: int) -> int {
+    if ino < 1 || ino >= FS_INODES {
+        return 0 - 1;
+    }
+    cur_inode[4] = cur_inode[0] + cur_inode[1] + cur_inode[2] + cur_inode[3];
+    let mut sector: int = FS_LBA + INODE_TABLE_START + ino / 16;
+    let mut base: int = (ino % 16) * 8;
+    if blk_read(sector, addr(secbuf)) != 0 {
+        return 0 - 1;
+    }
+    for k in 0..8 {
+        secbuf[base + k] = cur_inode[k];
+    }
+    return blk_write(sector, addr(secbuf));
+}
+
+fn bm_load() -> int {
+    return blk_read(FS_LBA + BITMAP_BLOCK, addr(bm));
+}
+
+fn bm_save() -> int {
+    return blk_write(FS_LBA + BITMAP_BLOCK, addr(bm));
+}
+
+fn bm_test(block: int) -> bool {
+    let mut bit: int = block - DATA_START;
+    let mut wi: int = bit / 32;
+    let mut mask: int = 1 << (bit % 32);
+    return (bm[wi] & mask) != 0;
+}
+
+fn bm_set(block: int) {
+    let mut bit: int = block - DATA_START;
+    let mut wi: int = bit / 32;
+    bm[wi] = bm[wi] | (1 << (bit % 32));
+}
+
+fn bm_clear(block: int) {
+    let mut bit: int = block - DATA_START;
+    let mut wi: int = bit / 32;
+    bm[wi] = bm[wi] & (0 - 1 - (1 << (bit % 32)));
+}
+
+// First-fit contiguous allocation. Returns first block or 0 on failure.
+fn bm_alloc_contiguous(count: int) -> int {
+    if count <= 0 || count > FS_BLOCKS - DATA_START {
+        return 0;
+    }
+    if bm_load() != 0 {
+        return 0;
+    }
+    let mut start: int = DATA_START;
+    while start + count <= FS_BLOCKS {
+        let mut ok: bool = true;
+        let mut j: int = 0;
+        while j < count {
+            if bm_test(start + j) {
+                ok = false;
+                break;
+            }
+            j += 1;
+        }
+        if ok {
+            let mut k: int = 0;
+            while k < count {
+                bm_set(start + k);
+                k += 1;
+            }
+            if bm_save() != 0 {
+                return 0;
+            }
+            return start;
+        }
+        start += 1;
+    }
+    return 0;
+}
+
+fn bm_free_run(start: int, count: int) -> int {
+    if count <= 0 || start < DATA_START || start + count > FS_BLOCKS {
+        return 0 - 1;
+    }
+    if bm_load() != 0 {
+        return 0 - 1;
+    }
+    let mut i: int = 0;
+    while i < count {
+        bm_clear(start + i);
+        i += 1;
+    }
+    return bm_save();
+}
+
+// Try to allocate one specific data block. Used to extend contiguous directories.
+fn bm_alloc_exact(block: int) -> bool {
+    if block < DATA_START || block >= FS_BLOCKS {
+        return false;
+    }
+    if bm_load() != 0 {
+        return false;
+    }
+    if bm_test(block) {
+        return false;
+    }
+    bm_set(block);
+    return bm_save() == 0;
+}
+
+// Pack a word-character string into six 32-bit words (4 ASCII chars per word).
+fn pack_name(name: ptr, out: ptr) {
+    let mut src: int = raw(name);
+    let mut dst: int = raw(out);
+    for w in 0..6 {
+        let mut value: int = 0;
+        let mut live: bool = true;
+        for b in 0..4 {
+            if live {
+                let mut c: int = read32(src);
+                if c == 0 {
+                    live = false;
+                } else {
+                    value = value | (c << (b * 8));
+                    src += 4;
+                }
+            }
+        }
+        write32(dst + w * 4, value);
+    }
+}
+
+fn print_packed_words(base_word: int) {
+    for w in 0..6 {
+        let mut value: int = secbuf[base_word + w];
+        for b in 0..4 {
+            let mut c: int = (value >> (b * 8)) & 255;
+            if c == 0 {
+                return;
+            }
+            putc(c);
+        }
+    }
+}
+
+fn dir_find(dir_ino: int, name: ptr) -> int {
+    let mut packed: [int; 6];
+    pack_name(name, addr(packed));
+    if inode_read(dir_ino) != 2 {
+        return 0;
+    }
+    let mut first: int = cur_inode[2];
+    let mut count: int = cur_inode[1];
+    let mut loaded: int = 0 - 1;
+    let mut e: int = 0;
+    while e < count {
+        let mut blk: int = first + e / DIR_ENTRIES_PER_BLOCK;
+        if blk != loaded {
+            if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+                return 0;
+            }
+            loaded = blk;
+        }
+        let mut base: int = (e % DIR_ENTRIES_PER_BLOCK) * ENTRY_WORDS;
+        let mut child: int = secbuf[base + 6];
+        if child != 0 {
+            let mut same: bool = true;
+            for k in 0..6 {
+                if secbuf[base + k] != packed[k] {
+                    same = false;
+                }
+            }
+            if same {
+                return child;
+            }
+        }
+        e += 1;
+    }
+    return 0;
+}
+
+// Add an entry to a directory. Returns true on success.
+fn dir_add(dir_ino: int, name: ptr, child_ino: int, kind: int) -> bool {
+    let mut packed: [int; 6];
+    pack_name(name, addr(packed));
+    if packed[0] == 0 {
+        return false;
+    }
+    if inode_read(dir_ino) != 2 {
+        return false;
+    }
+    let mut first: int = cur_inode[2];
+    let mut count: int = cur_inode[1];
+    let mut used_slot: int = 0 - 1;
+    let mut loaded: int = 0 - 1;
+    let mut e: int = 0;
+
+    // Find a free slot.
+    while e < count {
+        let mut blk: int = first + e / DIR_ENTRIES_PER_BLOCK;
+        if blk != loaded {
+            if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+                return false;
+            }
+            loaded = blk;
+        }
+        let mut base: int = (e % DIR_ENTRIES_PER_BLOCK) * ENTRY_WORDS;
+        if secbuf[base + 6] == 0 {
+            used_slot = e;
+            break;
+        }
+        e += 1;
+    }
+
+    let mut new_count: int = count;
+    if used_slot < 0 {
+        // Append at index count; allocate the next block if needed.
+        used_slot = count;
+        let mut blk_index: int = count / DIR_ENTRIES_PER_BLOCK;
+        let mut need_new_block: bool = (count % DIR_ENTRIES_PER_BLOCK) == 0;
+        if need_new_block {
+            if blk_index == 0 && first == 0 {
+                // Empty directory: allocate any free block.
+                let mut b: int = bm_alloc_contiguous(1);
+                if b == 0 {
+                    return false;
+                }
+                first = b;
+                inode_read(dir_ino);
+                cur_inode[2] = first;
+                cur_inode[1] = count;
+            } else {
+                let mut b: int = first + blk_index;
+                if !bm_alloc_exact(b) {
+                    return false;
+                }
+            }
+            loaded = 0 - 1;
+        }
+        let mut blk: int = first + blk_index;
+        if blk != loaded {
+            if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+                return false;
+            }
+        }
+        new_count = count + 1;
+    } else {
+        let mut blk: int = first + used_slot / DIR_ENTRIES_PER_BLOCK;
+        if blk != loaded {
+            if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+                return false;
+            }
+        }
+    }
+
+    let mut blk: int = first + used_slot / DIR_ENTRIES_PER_BLOCK;
+    let mut base: int = (used_slot % DIR_ENTRIES_PER_BLOCK) * ENTRY_WORDS;
+    for k in 0..6 {
+        secbuf[base + k] = packed[k];
+    }
+    secbuf[base + 6] = child_ino;
+    secbuf[base + 7] = kind;
+    if blk_write(FS_LBA + blk, addr(secbuf)) != 0 {
+        return false;
+    }
+    if new_count != count {
+        // cur_inode still holds dir_ino's inode from inode_read above.
+        cur_inode[1] = new_count;
+        inode_write(dir_ino);
+    }
+    return true;
+}
+
+// Remove a directory entry and return the child inode, or 0.
+fn dir_remove(dir_ino: int, name: ptr) -> int {
+    let mut packed: [int; 6];
+    pack_name(name, addr(packed));
+    if inode_read(dir_ino) != 2 {
+        return 0;
+    }
+    let mut first: int = cur_inode[2];
+    let mut count: int = cur_inode[1];
+    let mut e: int = 0;
+    while e < count {
+        let mut blk: int = first + e / DIR_ENTRIES_PER_BLOCK;
+        if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+            return 0;
+        }
+        let mut base: int = (e % DIR_ENTRIES_PER_BLOCK) * ENTRY_WORDS;
+        let mut child: int = secbuf[base + 6];
+        if child != 0 {
+            let mut same: bool = true;
+            for k in 0..6 {
+                if secbuf[base + k] != packed[k] {
+                    same = false;
+                }
+            }
+            if same {
+                secbuf[base + 6] = 0;
+                secbuf[base + 7] = 0;
+                if blk_write(FS_LBA + blk, addr(secbuf)) != 0 {
+                    return 0;
+                }
+                return child;
+            }
+        }
+        e += 1;
+    }
+    return 0;
+}
+
+// Allocate an inode with the given fields. cur_inode is set. Returns inode or 0.
+fn inode_alloc(kind: int, first: int, size: int) -> int {
+    for ino in 2..FS_INODES {
+        if inode_read(ino) == 0 {
+            for k in 0..8 {
+                cur_inode[k] = 0;
+            }
+            cur_inode[0] = kind;
+            cur_inode[1] = size;
+            cur_inode[2] = first;
+            if inode_write(ino) == 0 {
+                return ino;
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
+// Resolve a path (absolute or relative to root) to an inode, or 0.
+fn fs_resolve(path: ptr) -> int {
+    let mut comp: [int; 32];
+    let mut comp_base: int = raw(addr(comp));
+    let mut a: int = raw(path);
+    let mut c: int = read32(a);
+    let mut cur: int = ROOT_INODE;
+    while c == 47 {
+        a += 4;
+        c = read32(a);
+    }
+    while c != 0 {
+        let mut n: int = 0;
+        while c != 0 && c != 47 && n < 31 {
+            write32(comp_base + n * 4, c);
+            n += 1;
+            a += 4;
+            c = read32(a);
+        }
+        write32(comp_base + n * 4, 0);
+        if n == 0 {
+            break;
+        }
+        let mut child: int = dir_find(cur, as_ptr(comp_base));
+        if child == 0 {
+            return 0;
+        }
+        cur = child;
+        while c == 47 {
+            a += 4;
+            c = read32(a);
+        }
+    }
+    return cur;
+}
+
+// Create a file or directory inode in a directory from raw bytes in RAM.
+fn fs_create_in_dir(dir_ino: int, name: ptr, src_addr: int, size: int, kind: int) -> int {
+    if size < 0 || size > 4000000 {
+        return 0;
+    }
+    if dir_find(dir_ino, name) != 0 {
+        return 0;
+    }
+    let mut blocks: int = 0;
+    if size > 0 {
+        blocks = (size + 511) / 512;
+    }
+    let mut first: int = 0;
+    if blocks > 0 {
+        first = bm_alloc_contiguous(blocks);
+        if first == 0 {
+            return 0;
+        }
+        if blk_write_many(FS_LBA + first, src_addr, blocks) != 0 {
+            bm_free_run(first, blocks);
+            return 0;
+        }
+    }
+    let mut ino: int = inode_alloc(kind, first, size);
+    if ino == 0 {
+        if blocks > 0 {
+            bm_free_run(first, blocks);
+        }
+        return 0;
+    }
+    if !dir_add(dir_ino, name, ino, kind) {
+        bm_free_run(first, blocks);
+        inode_read(ino);
+        for k in 0..8 {
+            cur_inode[k] = 0;
+        }
+        inode_write(ino);
+        return 0;
+    }
+    return ino;
+}
+
+fn fs_create_file(name: ptr, data: ptr, size: int) -> int {
+    return fs_create_in_dir(ROOT_INODE, name, raw(data), size, 1);
+}
+
+fn fs_create_text(name: ptr, text: ptr, words: int) -> int {
+    return fs_create_in_dir(ROOT_INODE, name, raw(text), words * 4, 1);
+}
+
+fn fs_mkdir(name: ptr) -> int {
+    return fs_create_in_dir(ROOT_INODE, name, 0, 0, 2);
+}
+
+// Load a file or directory's data into RAM. Returns size or -1.
+fn fs_load_inode(ino: int, dest_addr: int, max_bytes: int) -> int {
+    let mut kind: int = inode_read(ino);
+    if kind != 1 && kind != 2 {
+        return 0 - 1;
+    }
+    let mut size: int = cur_inode[1];
+    if kind == 2 {
+        size = size * 32; // directory byte size
+    }
+    if size > max_bytes || size < 0 {
+        return 0 - 1;
+    }
+    if size == 0 {
+        return 0;
+    }
+    let mut first: int = cur_inode[2];
+    let mut blocks: int = (size + 511) / 512;
+    if blk_read_many(FS_LBA + first, dest_addr, blocks) != 0 {
+        return 0 - 1;
+    }
+    return size;
+}
+
+fn fs_load_path(path: ptr, dest_addr: int, max_bytes: int) -> int {
+    let mut ino: int = fs_resolve(path);
+    if ino == 0 {
+        return 0 - 1;
+    }
+    return fs_load_inode(ino, dest_addr, max_bytes);
+}
+
+// Delete a root-level file or an empty directory. Returns 0, -1 not found, -2 not empty.
+fn fs_delete(name: ptr) -> int {
+    let mut ino: int = dir_find(ROOT_INODE, name);
+    if ino == 0 {
+        return 0 - 1;
+    }
+    let mut kind: int = inode_read(ino);
+    if kind < 0 {
+        return 0 - 1;
+    }
+    if kind == 2 && cur_inode[1] > 0 {
+        return 0 - 2;
+    }
+    let mut first: int = cur_inode[2];
+    let mut size: int = cur_inode[1];
+    let mut removed: int = dir_remove(ROOT_INODE, name);
+    if removed == 0 {
+        return 0 - 1;
+    }
+    if kind == 1 && size > 0 {
+        let mut blocks: int = (size + 511) / 512;
+        bm_free_run(first, blocks);
+    }
+    if kind == 2 && first >= DATA_START {
+        bm_free_run(first, 1);
+    }
+    inode_read(ino);
+    for k in 0..8 {
+        cur_inode[k] = 0;
+    }
+    inode_write(ino);
+    return 0;
+}
+
+// Overwrite/create a root text file from a word-character buffer.
+fn fs_write_text(name: ptr, text: ptr, words: int) -> int {
+    if dir_find(ROOT_INODE, name) != 0 {
+        fs_delete(name);
+    }
+    return fs_create_text(name, text, words);
+}
+
+fn fs_list(path: ptr) {
+    let mut ino: int = fs_resolve(path);
+    if ino == 0 {
+        puts("ls: not found\n");
+        return;
+    }
+    if inode_read(ino) != 2 {
+        puts("ls: not a directory\n");
+        return;
+    }
+    let mut first: int = cur_inode[2];
+    let mut count: int = cur_inode[1];
+    let mut loaded: int = 0 - 1;
+    let mut e: int = 0;
+    puts("ino  kind  size  name\n");
+    while e < count {
+        let mut blk: int = first + e / DIR_ENTRIES_PER_BLOCK;
+        if blk != loaded {
+            if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+                puts("ls: I/O error\n");
+                return;
+            }
+            loaded = blk;
+        }
+        let mut base: int = (e % DIR_ENTRIES_PER_BLOCK) * ENTRY_WORDS;
+        let mut child: int = secbuf[base + 6];
+        let mut entry_kind: int = secbuf[base + 7];
+        let mut name_words: [int; 6];
+        for k in 0..6 {
+            name_words[k] = secbuf[base + k];
+        }
+        if child != 0 {
+            print_int(child);
+            puts("  ");
+            if entry_kind == 2 {
+                puts("dir   ");
+            } else {
+                puts("file  ");
+            }
+            // inode_read uses secbuf, so the entry name was copied first.
+            loaded = 0 - 1;
+            if inode_read(child) > 0 {
+                print_int(cur_inode[1]);
+                if cur_inode[1] < 100000 { puts(" "); }
+                if cur_inode[1] < 10000 { puts(" "); }
+                if cur_inode[1] < 1000 { puts(" "); }
+                if cur_inode[1] < 100 { puts(" "); }
+                if cur_inode[1] < 10 { puts(" "); }
+            } else {
+                puts("?     ");
+            }
+            for w in 0..6 {
+                let mut value: int = name_words[w];
+                for b in 0..4 {
+                    let mut ch: int = (value >> (b * 8)) & 255;
+                    if ch == 0 {
+                        w = 99;
+                        b = 99;
+                    } else {
+                        putc(ch);
+                    }
+                }
+            }
+            if entry_kind == 2 {
+                putc(47);
+            }
+            println();
+        }
+        e += 1;
+    }
+}
+
+// Consistency check over superblock, inode table and bitmap.
+fn fs_check() -> int {
+    let mut errors: int = 0;
+    let mut files: int = 0;
+    let mut dirs: int = 0;
+    let mut blocks_used: int = 0;
+    let mut mount_code: int = fs_mount();
+    if mount_code != 0 {
+        puts("fsck: mount failed with code ");
+        print_int(mount_code);
+        println();
+        return 1;
+    }
+    if bm_load() != 0 {
+        puts("fsck: cannot read bitmap\n");
+        return 1;
+    }
+    let mut root_kind: int = inode_read(ROOT_INODE);
+    if root_kind != 2 {
+        puts("fsck: root inode is not a directory\n");
+        errors += 1;
+    }
+    for ino in 1..FS_INODES {
+        let mut kind: int = inode_read(ino);
+        if kind < 0 {
+            print_int(ino);
+            puts(": bad inode checksum\n");
+            errors += 1;
+        } else if kind > 0 {
+            if kind == 1 {
+                files += 1;
+            } else if kind == 2 {
+                dirs += 1;
+            } else {
+                print_int(ino);
+                puts(": invalid inode kind\n");
+                errors += 1;
+            }
+            let mut first: int = cur_inode[2];
+            let mut size: int = cur_inode[1];
+            if kind == 1 {
+                let mut blocks: int = (size + 511) / 512;
+                if blocks > 0 {
+                    if first < DATA_START || first + blocks > FS_BLOCKS {
+                        print_int(ino);
+                        puts(": data extent out of range\n");
+                        errors += 1;
+                    } else {
+                        for j in 0..blocks {
+                            if !bm_test(first + j) {
+                                print_int(ino);
+                                puts(": data block not marked used\n");
+                                errors += 1;
+                            }
+                        }
+                        blocks_used += blocks;
+                    }
+                }
+            }
+            if kind == 2 && size > 0 {
+                let mut blocks: int = (size + 15) / 16;
+                if first < DATA_START || first + blocks > FS_BLOCKS {
+                    print_int(ino);
+                    puts(": directory extent out of range\n");
+                    errors += 1;
+                } else {
+                    for j in 0..blocks {
+                        if !bm_test(first + j) {
+                            print_int(ino);
+                            puts(": directory block not marked used\n");
+                            errors += 1;
+                        }
+                    }
+                    blocks_used += blocks;
+                }
+            }
+        }
+    }
+    puts("fsck: files=");
+    print_int(files);
+    puts(" dirs=");
+    print_int(dirs);
+    puts(" blocks=");
+    print_int(blocks_used);
+    puts(" errors=");
+    print_int(errors);
+    println();
+    if errors == 0 {
+        puts("fsck: clean\n");
+        return 0;
+    }
+    return 1;
+}

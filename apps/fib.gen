@@ -1,0 +1,47 @@
+// Number theory demo: Fibonacci numbers and primes.
+use std;
+
+fn is_prime(n: int) -> bool {
+    if n < 2 { return false; }
+    let mut d: int = 2;
+    while d * d <= n {
+        if n % d == 0 { return false; }
+        d += 1;
+    }
+    return true;
+}
+
+fn fib_iter(n: int) -> int {
+    let mut a: int = 0;
+    let mut b: int = 1;
+    let mut i: int = 0;
+    while i < n {
+        let mut t: int = a + b;
+        a = b;
+        b = t;
+        i += 1;
+    }
+    return a;
+}
+
+fn main() -> int {
+    puts("Fibonacci: ");
+    for i in 0..16 {
+        print_int(fib_iter(i));
+        putc(32);
+    }
+    println();
+    puts("Primes below 100: ");
+    let mut count: int = 0;
+    for n in 2..100 {
+        if is_prime(n) {
+            print_int(n);
+            putc(32);
+            count += 1;
+        }
+    }
+    println();
+    print_int(count);
+    puts(" primes\n");
+    return count;
+}

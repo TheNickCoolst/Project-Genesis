@@ -1,0 +1,488 @@
+// GENESIS-SHELL: native command-line environment running on GENESIS-OS.
+use std;
+use "fs.gen";
+
+const APP_LOAD: int = 0x300000;
+const APP_STAGE: int = 0x280000;
+const APP_END_LIMIT: int = 0x3ef000;
+const SHELL_LINE_MAX: int = 128;
+const TEXT_WORDS_MAX: int = 2048;
+const FBUF_WORDS: int = 2304;
+
+var line: [int; 128];
+var tokens: [int; 128];
+var tok_start: [int; 8];
+var arg_count: int = 0;
+var text_buf: [int; 2048];
+var fbuf: [int; 2304];
+var script_buf: [int; 2304];
+var hist_lines: [int; 640];
+var hist_count: int = 0;
+
+fn shell_tokenize(nwords: int) {
+    let mut n: int = 0;
+    let mut i: int = 0;
+    let mut out: int = 0;
+    let mut in_tok: bool = false;
+    while i < nwords {
+        let mut c: int = line[i];
+        if c == 32 || c == 9 {
+            if in_tok {
+                tokens[out] = 0;
+                out += 1;
+                in_tok = false;
+            }
+        } else {
+            if !in_tok {
+                if n < 8 {
+                    tok_start[n] = out;
+                    n += 1;
+                }
+                in_tok = true;
+            }
+            tokens[out] = c;
+            out += 1;
+        }
+        i += 1;
+    }
+    if in_tok {
+        tokens[out] = 0;
+    }
+    arg_count = n;
+}
+
+fn arg_ptr(index: int) -> ptr {
+    return as_ptr(raw(addr(tokens)) + tok_start[index] * 4);
+}
+
+fn cmd_is(word: ptr) -> bool {
+    if arg_count == 0 {
+        return false;
+    }
+    return str_eq(arg_ptr(0), word);
+}
+
+fn usage(text: ptr) {
+    puts("usage: ");
+    puts(text);
+    println();
+}
+
+fn join_args_to(first: int, dst: ptr, cap: int) -> int {
+    let mut base: int = raw(dst);
+    let mut n: int = 0;
+    let mut a: int = first;
+    while a < arg_count {
+        if a > first && n < cap - 1 {
+            write32(base + n * 4, 32);
+            n += 1;
+        }
+        let mut p: int = raw(arg_ptr(a));
+        let mut c: int = read32(p);
+        while c != 0 && n < cap - 1 {
+            write32(base + n * 4, c);
+            n += 1;
+            p += 4;
+            c = read32(p);
+        }
+        a += 1;
+    }
+    if cap > 0 {
+        write32(base + n * 4, 0);
+    }
+    return n;
+}
+
+fn hist_save(nwords: int) {
+    let mut slot: int = hist_count % 5;
+    let mut base: int = slot * 128;
+    for i in 0..128 {
+        hist_lines[base + i] = 0;
+    }
+    let mut i: int = 0;
+    while i < nwords && i < 127 {
+        hist_lines[base + i] = line[i];
+        i += 1;
+    }
+    hist_count += 1;
+}
+
+fn shell_history() {
+    let mut total: int = hist_count;
+    if total > 5 {
+        total = 5;
+    }
+    let mut start: int = hist_count - total;
+    let mut h: int = 0;
+    while h < total {
+        let mut slot: int = (start + h) % 5;
+        let mut base: int = slot * 128;
+        print_int(start + h + 1);
+        puts("  ");
+        let mut i: int = 0;
+        let mut c: int = hist_lines[base + i];
+        while c != 0 && i < 128 {
+            putc(c);
+            i += 1;
+            c = hist_lines[base + i];
+        }
+        println();
+        h += 1;
+    }
+}
+
+fn print_text_words(ptr_words: ptr, words: int) {
+    let mut base: int = raw(ptr_words);
+    let mut i: int = 0;
+    while i < words {
+        let mut c: int = read32(base + i * 4);
+        if c == 0 {
+            break;
+        }
+        putc(c);
+        i += 1;
+    }
+}
+
+fn shell_edit(name: ptr) {
+    let mut base: int = raw(addr(text_buf));
+    let mut total: int = 0;
+    puts("edit: type text; finish with a single '.' line\n");
+    while total < 2000 {
+        puts("| ");
+        let mut n: int = read_line(addr(line), SHELL_LINE_MAX);
+        if n < 0 {
+            puts("\nedit: cancelled\n");
+            return;
+        }
+        if n == 1 && line[0] == 46 {
+            break;
+        }
+        let mut i: int = 0;
+        while i < n && total < 2000 {
+            write32(base + total * 4, line[i]);
+            total += 1;
+            i += 1;
+        }
+        if total < 2000 {
+            write32(base + total * 4, 10);
+            total += 1;
+        }
+    }
+    write32(base + total * 4, 0);
+    total += 1; // include terminator word in the file
+    let mut ino: int = fs_write_text(name, as_ptr(base), total);
+    if ino == 0 {
+        puts("edit: write failed (disk full or name too long)\n");
+    } else {
+        puts("edit: wrote ");
+        print_int(total * 4);
+        puts(" bytes\n");
+    }
+}
+
+fn shell_run_app(name: ptr) -> int {
+    let mut ino: int = fs_resolve(name);
+    if ino == 0 {
+        puts("run: file not found\n");
+        return 0 - 1;
+    }
+    let mut file_size: int = fs_load_inode(ino, APP_STAGE, APP_END_LIMIT - APP_STAGE);
+    if file_size < 32 {
+        puts("run: file too small or unreadable\n");
+        return 0 - 1;
+    }
+    let mut magic: int = read32(APP_STAGE);
+    if magic != 0x31584547 {
+        puts("run: bad executable magic (expected GEX1)\n");
+        return 0 - 1;
+    }
+    let mut version: int = read32(APP_STAGE + 4);
+    let mut entry: int = read32(APP_STAGE + 8);
+    let mut load: int = read32(APP_STAGE + 12);
+    let mut code_size: int = read32(APP_STAGE + 16);
+    let mut data_addr: int = read32(APP_STAGE + 20);
+    let mut data_size: int = read32(APP_STAGE + 24);
+    let mut checksum: int = read32(APP_STAGE + 28);
+    if version != 1 || load != APP_LOAD || code_size <= 0 || (code_size & 3) != 0 {
+        puts("run: invalid executable header\n");
+        return 0 - 1;
+    }
+    let mut aligned_code: int = (code_size + 15) & (0 - 16);
+    if data_addr != load + aligned_code {
+        puts("run: invalid data address\n");
+        return 0 - 1;
+    }
+    let mut payload: int = aligned_code + data_size;
+    if (payload & 3) != 0 || 32 + payload != file_size {
+        puts("run: invalid payload size\n");
+        return 0 - 1;
+    }
+    if load < APP_LOAD || load + payload > APP_END_LIMIT {
+        puts("run: image does not fit in application memory\n");
+        return 0 - 1;
+    }
+    if entry < load || entry >= load + code_size || (entry & 3) != 0 {
+        puts("run: entry point outside code segment\n");
+        return 0 - 1;
+    }
+    if fnv1a(APP_STAGE + 32, payload) != checksum {
+        puts("run: integrity check failed\n");
+        return 0 - 1;
+    }
+    mem_copy(as_ptr(load), as_ptr(APP_STAGE + 32), payload / 4);
+    puts("run: ");
+    puts(name);
+    puts(" (entry ");
+    print_hex(entry);
+    puts(")\n");
+    let mut result: int = call_ptr(as_ptr(entry));
+    puts("[program returned ");
+    print_int(result);
+    puts("]\n");
+    return result;
+}
+
+fn shell_execute_line(nwords: int) {
+    shell_tokenize(nwords);
+    if arg_count == 0 {
+        return;
+    }
+    if cmd_is("help") {
+        puts("GENESIS shell commands:\n");
+        puts("  help                 show this help\n");
+        puts("  echo <text...>       print text\n");
+        puts("  ls [path]            list a directory\n");
+        puts("  cat <file>           print a text file\n");
+        puts("  write <file> <text>  create a text file\n");
+        puts("  edit <file>          line editor (finish with '.')\n");
+        puts("  rm <file>            delete a file or empty directory\n");
+        puts("  mkdir <name>         create a root directory\n");
+        puts("  stat <path>          show inode information\n");
+        puts("  run <file.gx>        load and run a GEX1 program\n");
+        puts("  sh <script>          run a shell script file\n");
+        puts("  fsck                 check filesystem integrity\n");
+        puts("  history              show recent commands\n");
+        puts("  clear                clear the terminal\n");
+        puts("  sysinfo              hardware and timer information\n");
+        puts("  exit                 leave the shell\n");
+        return;
+    }
+    if cmd_is("exit") {
+        return;
+    }
+    if cmd_is("echo") {
+        join_args_to(1, as_ptr(raw(addr(text_buf))), TEXT_WORDS_MAX);
+        puts(as_ptr(raw(addr(text_buf))));
+        println();
+        return;
+    }
+    if cmd_is("ls") {
+        if arg_count >= 2 {
+            fs_list(arg_ptr(1));
+        } else {
+            fs_list("/");
+        }
+        return;
+    }
+    if cmd_is("cat") {
+        if arg_count < 2 {
+            usage("cat <file>");
+            return;
+        }
+        let mut size: int = fs_load_path(arg_ptr(1), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+        if size < 0 {
+            puts("cat: cannot read file\n");
+            return;
+        }
+        print_text_words(as_ptr(raw(addr(fbuf))), size / 4);
+        return;
+    }
+    if cmd_is("write") {
+        if arg_count < 3 {
+            usage("write <file> <text...>");
+            return;
+        }
+        let mut n: int = join_args_to(2, as_ptr(raw(addr(text_buf))), TEXT_WORDS_MAX);
+        let mut ino: int = fs_write_text(arg_ptr(1), as_ptr(raw(addr(text_buf))), n + 1);
+        if ino == 0 {
+            puts("write: failed (name exists as directory, disk full or root full)\n");
+        } else {
+            puts("wrote ");
+            print_int((n + 1) * 4);
+            puts(" bytes to ");
+            puts(arg_ptr(1));
+            println();
+        }
+        return;
+    }
+    if cmd_is("edit") {
+        if arg_count < 2 {
+            usage("edit <file>");
+            return;
+        }
+        shell_edit(arg_ptr(1));
+        return;
+    }
+    if cmd_is("rm") {
+        if arg_count < 2 {
+            usage("rm <file>");
+            return;
+        }
+        let mut r: int = fs_delete(arg_ptr(1));
+        if r == 0 {
+            puts("removed ");
+            puts(arg_ptr(1));
+            println();
+        } else if r == 0 - 2 {
+            puts("rm: directory is not empty\n");
+        } else {
+            puts("rm: file not found\n");
+        }
+        return;
+    }
+    if cmd_is("mkdir") {
+        if arg_count < 2 {
+            usage("mkdir <name>");
+            return;
+        }
+        let mut ino: int = fs_mkdir(arg_ptr(1));
+        if ino == 0 {
+            puts("mkdir: failed\n");
+        } else {
+            puts("created directory inode ");
+            print_int(ino);
+            println();
+        }
+        return;
+    }
+    if cmd_is("stat") {
+        if arg_count < 2 {
+            usage("stat <path>");
+            return;
+        }
+        let mut ino: int = fs_resolve(arg_ptr(1));
+        if ino == 0 {
+            puts("stat: not found\n");
+            return;
+        }
+        let mut kind: int = inode_read(ino);
+        if kind < 0 {
+            puts("stat: corrupt inode\n");
+            return;
+        }
+        puts("inode    ");
+        print_int(ino);
+        puts("\nkind     ");
+        if kind == 2 { puts("directory\n"); } else { puts("file\n"); }
+        puts("size     ");
+        print_int(cur_inode[1]);
+        puts("\nfirstblk ");
+        print_int(cur_inode[2]);
+        puts("\nchecksum ");
+        print_int(cur_inode[4]);
+        println();
+        return;
+    }
+    if cmd_is("run") {
+        if arg_count < 2 {
+            usage("run <file.gx>");
+            return;
+        }
+        shell_run_app(arg_ptr(1));
+        return;
+    }
+    if cmd_is("sh") {
+        if arg_count < 2 {
+            usage("sh <script>");
+            return;
+        }
+        shell_source(arg_ptr(1));
+        return;
+    }
+    if cmd_is("fsck") {
+        fs_check();
+        return;
+    }
+    if cmd_is("history") {
+        shell_history();
+        return;
+    }
+    if cmd_is("clear") {
+        putc(27);
+        puts("[2J");
+        putc(27);
+        puts("[H");
+        return;
+    }
+    if cmd_is("sysinfo") {
+        puts("GENESIS 0.1.0 — virtual 32-bit computer\n");
+        puts("CPU: GENESIS-ISA v1.0, 16 registers, 32-bit words\n");
+        puts("timer ticks: ");
+        print_int(ticks());
+        println();
+        puts("display: ");
+        let mut info: int = read32(GFX_INFO);
+        print_int(info & 65535);
+        putc(120);
+        print_int((info >> 16) & 65535);
+        println();
+        puts("memory: 4 MiB RAM, 512-byte block device, GFS1 at LBA 512\n");
+        return;
+    }
+    puts("unknown command: ");
+    puts(arg_ptr(0));
+    puts(" (type 'help')\n");
+}
+
+fn shell_source(name: ptr) -> int {
+    let mut bytes: int = fs_load_path(name, raw(addr(script_buf)), FBUF_WORDS * 4);
+    if bytes < 0 {
+        puts("sh: cannot read script\n");
+        return 0 - 1;
+    }
+    let mut base: int = raw(addr(script_buf));
+    let mut words: int = bytes / 4;
+    let mut i: int = 0;
+    while i < words {
+        let mut n: int = 0;
+        let mut stop: bool = false;
+        while i < words && !stop {
+            let mut c: int = read32(base + i * 4);
+            i += 1;
+            if c == 0 || c == 10 {
+                stop = true;
+            } else if n < 127 {
+                line[n] = c;
+                n += 1;
+            }
+        }
+        line[n] = 0;
+        if n > 0 {
+            shell_execute_line(n);
+        }
+    }
+    return 0;
+}
+
+fn shell_run() {
+    puts("GENESIS shell ready. Type 'help' for commands.\n");
+    while true {
+        puts("genesis> ");
+        let mut n: int = read_line(addr(line), SHELL_LINE_MAX);
+        if n < 0 {
+            println();
+            break;
+        }
+        if n == 0 {
+            continue;
+        }
+        hist_save(n);
+        shell_tokenize(n);
+        if arg_count > 0 && str_eq(arg_ptr(0), "exit") {
+            break;
+        }
+        shell_execute_line(n);
+    }
+    puts("shell exited.\n");
+}

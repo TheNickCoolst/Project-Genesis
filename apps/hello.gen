@@ -1,0 +1,13 @@
+// Native GENESIS application: greeting and a small computation.
+use std;
+
+fn square(x: int) -> int {
+    return x * x;
+}
+
+fn main() -> int {
+    puts("Hello from a native Genesis application!\n");
+    print_int(square(12) + square(5));
+    puts(" = 12^2 + 5^2\n");
+    return 0;
+}

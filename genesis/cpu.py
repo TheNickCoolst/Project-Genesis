@@ -1,0 +1,787 @@
+"""GENESIS-VM: virtual computer, CPU interpreter and devices.
+
+The machine is a complete deterministic 32-bit computer:
+  * 4 MiB RAM at 0x00000000 (configurable)
+  * console TX/RX, timer, RNG, halt, block device, graphics registers (MMIO)
+  * 320x200x32 framebuffer at 0x20000000
+  * one block disk backed by a host bytearray
+
+MMIO map (word accesses):
+  0x10000000 CONSOLE_TX   write low byte to console
+  0x10000004 CONSOLE_RX   read next byte or -1
+  0x10000008 TIMER_LO     free-running 64-bit cycle/time counter, low word
+  0x1000000C TIMER_HI     high word
+  0x10000010 HALT         write exit code
+  0x10000014 RANDOM       deterministic xorshift32 next value
+  0x10001000 BLK_SECTOR   sector number
+  0x10001004 BLK_ADDR     RAM address
+  0x10001008 BLK_COUNT    sector count
+  0x1000100C BLK_CMD      write 1=read, 2=write
+  0x10001010 BLK_STATUS   read 0=ok, nonzero=error
+  0x10002000 GFX_INFO     read (height << 16) | width
+  0x10002004 GFX_FLUSH    write 1 to publish framebuffer to host
+  0x20000000..0x2003E7FF  framebuffer, 320x200 little-endian 0x00RRGGBB words
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+import struct
+from pathlib import Path
+import time
+import zlib
+from typing import Callable, Iterable
+
+from . import isa
+from .formats import Executable, FormatError, parse_executable
+
+MASK32 = 0xFFFFFFFF
+SIGN32 = 0x80000000
+
+MMIO_BASE = 0x10000000
+CONSOLE_TX = 0x10000000
+CONSOLE_RX = 0x10000004
+TIMER_LO = 0x10000008
+TIMER_HI = 0x1000000C
+HALT_MMIO = 0x10000010
+RANDOM_MMIO = 0x10000014
+BLK_SECTOR = 0x10001000
+BLK_ADDR = 0x10001004
+BLK_COUNT = 0x10001008
+BLK_CMD = 0x1000100C
+BLK_STATUS = 0x10001010
+GFX_INFO = 0x10002000
+GFX_FLUSH = 0x10002004
+FB_BASE = 0x20000000
+FB_WIDTH = 320
+FB_HEIGHT = 200
+FB_BYTES = FB_WIDTH * FB_HEIGHT * 4
+SECTOR_SIZE = 512
+
+# Exception causes (duplicated in spec/isa.json)
+EXC_PC_MISALIGNED = 0
+EXC_FETCH_FAULT = 1
+EXC_ILLEGAL = 2
+EXC_BREAKPOINT = 3
+EXC_LOAD_MISALIGNED = 4
+EXC_LOAD_FAULT = 5
+EXC_STORE_MISALIGNED = 6
+EXC_STORE_FAULT = 7
+EXC_SYSCALL = 8
+EXC_ARITHMETIC = 9
+EXC_PRIVILEGE = 10
+
+CSR_STATUS = 0x100
+CSR_EPC = 0x101
+CSR_ECAUSE = 0x102
+CSR_MTVEC = 0x103
+CSR_SCRATCH = 0x104
+CSR_CYCLE = 0x105
+
+DEFAULT_LOAD_ADDR = 0x10000
+
+
+class Trap(Exception):
+    def __init__(self, cause: int, message: str = "", value: int = 0):
+        self.cause = cause
+        self.message = message
+        self.value = value
+        super().__init__(message)
+
+
+@dataclass
+class StopReason:
+    kind: str  # halted, exit, limit, fault, waiting_input, error
+    detail: str = ""
+    pc: int = 0
+    cause: int | None = None
+
+
+class Machine:
+    """A GENESIS virtual computer."""
+
+    def __init__(
+        self,
+        ram_size: int = 4 * 1024 * 1024,
+        disk: bytes | bytearray | None = None,
+        *,
+        deterministic: bool = True,
+        trace: bool = False,
+    ) -> None:
+        if ram_size < 0x10000 or ram_size % 4:
+            raise ValueError("ram_size must be at least 64 KiB and a multiple of 4")
+        self.ram_size = ram_size
+        self.ram = bytearray(ram_size)
+        self.regs = [0] * 16
+        self.regs[13] = ram_size - 16  # stack pointer
+        self.pc = DEFAULT_LOAD_ADDR
+        self.csr: dict[int, int] = {
+            CSR_STATUS: 0,
+            CSR_EPC: 0,
+            CSR_ECAUSE: 0,
+            CSR_MTVEC: 0,
+            CSR_SCRATCH: 0,
+        }
+        self.halted = False
+        self.exit_code: int | None = None
+        self.cycles = 0
+        self.retired = 0
+        self.deterministic = deterministic
+        self.trace = trace
+        self.trace_log: list[str] = []
+        self.fault: dict[str, object] | None = None
+        self.stop_reason = StopReason("limit")
+        self.output = bytearray()
+        self.on_output: Callable[[int], None] | None = None
+        self.input: deque[int] = deque()
+        self.on_input: Callable[[], int | None] | None = None
+        self.waiting_for_input = False
+        self.disk = bytearray(disk) if disk is not None else bytearray()
+        self.blk_sector = 0
+        self.blk_addr = 0
+        self.blk_count = 0
+        self.blk_status = 0
+        self.reservation_addr: int | None = None
+        self.vram = bytearray(FB_BYTES)
+        # Dark blue-black background (native framebuffer, not a host canvas).
+        for offset in range(0, FB_BYTES, 4):
+            self.vram[offset:offset + 4] = struct.pack("<I", 0x00101824)
+        self.frame_count = 0
+        self.on_frame: Callable[[bytes], None] | None = None
+        self.last_frame: bytes | None = None
+        self.rng_state = 0x6D2B79F5
+        self._start_time = time.monotonic()
+        # Counters for analysis and tests.
+        self.stats: dict[str, int] = {}
+
+    # ------------------------------------------------------------------
+    # Loading and inspection
+    # ------------------------------------------------------------------
+    def load_bytes(self, addr: int, data: bytes) -> None:
+        if addr < 0 or addr + len(data) > self.ram_size:
+            raise ValueError(f"load range outside RAM: {addr:#x}+{len(data)}")
+        self.ram[addr:addr + len(data)] = data
+
+    def read_ram(self, addr: int, size: int) -> bytes:
+        if addr < 0 or addr + size > self.ram_size:
+            raise ValueError(f"RAM read outside RAM: {addr:#x}+{size}")
+        return bytes(self.ram[addr:addr + size])
+
+    def load_executable(self, data: bytes | Executable, *, set_sp: bool = True) -> Executable:
+        try:
+            exe = data if isinstance(data, Executable) else parse_executable(data)
+        except FormatError as exc:
+            raise FormatError(str(exc)) from exc
+        if exe.load_addr < 0 or exe.load_addr + exe.code_size > self.ram_size:
+            raise FormatError("executable code dose not fit in RAM")
+        if exe.data_size and (exe.data_addr < 0 or exe.data_addr + exe.data_size > self.ram_size):
+            raise FormatError("executable data does not fit in RAM")
+        if exe.load_addr % 4 or exe.entry % 4:
+            raise FormatError("executable load address and entry must be word-aligned")
+        self.load_bytes(exe.load_addr, exe.code)
+        if exe.data_size:
+            self.load_bytes(exe.data_addr, exe.data)
+        self.pc = exe.entry
+        if set_sp:
+            self.regs[13] = self.ram_size - 16
+            self.regs[12] = 0
+            self.regs[14] = 0
+            if exe.entry != exe.load_addr:
+                # Application ABI: the header entry is a callable function (fn_main)
+                # invoked by the shell via call_ptr.  For standalone host runs, place
+                # an ``exit a0`` trampoline at the top of RAM and use it as lr so a
+                # normal ``ret`` terminates the machine with the return value.
+                trampoline = self.ram_size - 4
+                self.load_bytes(trampoline, isa.encode("exit", rd=1).to_bytes(4, "little"))
+                self.regs[14] = trampoline
+        self.halted = False
+        self.exit_code = None
+        self.fault = None
+        return exe
+
+    def load_executable_file(self, path: str | Path, *, set_sp: bool = True) -> Executable:
+        return self.load_executable(Path(path).read_bytes(), set_sp=set_sp)
+
+    def boot_disk(self, disk: bytes | bytearray, *, boot_addr: int = 0x1000) -> None:
+        """Virtual firmware: load sector 0 as a flat boot image and start it."""
+        if len(disk) < SECTOR_SIZE:
+            raise ValueError("disk image is smaller than one sector")
+        self.disk = bytearray(disk)
+        self.ram[boot_addr:boot_addr + SECTOR_SIZE] = self.disk[:SECTOR_SIZE]
+        self.pc = boot_addr
+        self.regs = [0] * 16
+        self.regs[13] = self.ram_size - 16
+        self.halted = False
+        self.exit_code = None
+        self.fault = None
+        self.csr[CSR_STATUS] = 0
+
+    def feed(self, data: str | bytes | Iterable[int]) -> None:
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        for byte in data:
+            self.input.append(int(byte))
+
+    def state_dict(self) -> dict[str, object]:
+        return {
+            "pc": self.pc,
+            "regs": list(self.regs),
+            "csr": dict(self.csr),
+            "halted": self.halted,
+            "exit_code": self.exit_code,
+            "cycles": self.cycles,
+            "retired": self.retired,
+            "mode": "user" if self.csr[CSR_STATUS] & 1 else "kernel",
+            "reservation": self.reservation_addr,
+            "rng": self.rng_state,
+        }
+
+    def snapshot(self) -> "Snapshot":
+        """Full deterministic machine snapshot (excluding host callbacks)."""
+        return Snapshot(
+            ram=bytes(self.ram),
+            vram=bytes(self.vram),
+            regs=tuple(self.regs),
+            pc=self.pc,
+            csr=dict(self.csr),
+            halted=self.halted,
+            exit_code=self.exit_code,
+            cycles=self.cycles,
+            retired=self.retired,
+            disk=bytes(self.disk),
+            input=tuple(self.input),
+            output=bytes(self.output),
+            blk=(self.blk_sector, self.blk_addr, self.blk_count, self.blk_status),
+            reservation=self.reservation_addr,
+            rng=self.rng_state,
+            frame_count=self.frame_count,
+        )
+
+    def restore(self, snap: "Snapshot") -> None:
+        if len(snap.ram) != self.ram_size:
+            raise ValueError("snapshot RAM size does not match machine")
+        self.ram[:] = snap.ram
+        self.vram[:] = snap.vram
+        self.regs = list(snap.regs)
+        self.pc = snap.pc
+        self.csr = dict(snap.csr)
+        self.halted = snap.halted
+        self.exit_code = snap.exit_code
+        self.cycles = snap.cycles
+        self.retired = snap.retired
+        self.disk[:] = snap.disk
+        self.input = deque(snap.input)
+        self.output[:] = snap.output
+        self.blk_sector, self.blk_addr, self.blk_count, self.blk_status = snap.blk
+        self.reservation_addr = snap.reservation
+        self.rng_state = snap.rng
+        self.frame_count = snap.frame_count
+        self.fault = None
+
+    # ------------------------------------------------------------------
+    # Memory and MMIO
+    # ------------------------------------------------------------------
+    def _check_priv(self, addr: int, write: bool) -> None:
+        if self.csr[CSR_STATUS] & 1:  # user mode
+            if MMIO_BASE <= addr < MMIO_BASE + 0x100000 or FB_BASE <= addr < FB_BASE + FB_BYTES:
+                raise Trap(EXC_PRIVILEGE, f"user access to device address {addr:#010x}")
+
+    def _timer_value(self) -> int:
+        if self.deterministic:
+            return self.cycles
+        return int((time.monotonic() - self._start_time) * 1_000_000) & 0xFFFFFFFFFFFFFFFF
+
+    def _mmio_read(self, addr: int) -> int:
+        if addr == CONSOLE_RX:
+            if self.input:
+                return self.input.popleft()
+            if self.on_input is not None:
+                value = self.on_input()
+                if value is not None:
+                    return value & 0xFF
+            self.waiting_for_input = True
+            return -1
+        if addr == TIMER_LO:
+            return self._timer_value() & 0xFFFFFFFF
+        if addr == TIMER_HI:
+            return (self._timer_value() >> 32) & 0xFFFFFFFF
+        if addr == RANDOM_MMIO:
+            x = self.rng_state
+            x ^= (x << 13) & MASK32
+            x ^= x >> 17
+            x ^= (x << 5) & MASK32
+            self.rng_state = x & MASK32
+            return self.rng_state
+        if addr == BLK_STATUS:
+            return self.blk_status & MASK32
+        if addr == GFX_INFO:
+            return (FB_HEIGHT << 16) | FB_WIDTH
+        if addr == BLK_SECTOR:
+            return self.blk_sector & MASK32
+        if addr in (CONSOLE_TX, TIMER_LO, TIMER_HI, HALT_MMIO, BLK_ADDR, BLK_COUNT, BLK_CMD, GFX_FLUSH):
+            return 0
+        raise Trap(EXC_LOAD_FAULT, f"unmapped MMIO read at {addr:#010x}")
+
+    def _mmio_write(self, addr: int, value: int) -> None:
+        value &= MASK32
+        if addr == CONSOLE_TX:
+            byte = value & 0xFF
+            self.output.append(byte)
+            if self.on_output is not None:
+                self.on_output(byte)
+            return
+        if addr == HALT_MMIO:
+            self.halted = True
+            self.exit_code = value & 0xFF
+            self.stop_reason = StopReason("exit", f"MMIO halt {self.exit_code}", self.pc)
+            return
+        if addr == BLK_SECTOR:
+            self.blk_sector = value
+            return
+        if addr == BLK_ADDR:
+            self.blk_addr = value
+            return
+        if addr == BLK_COUNT:
+            self.blk_count = value
+            return
+        if addr == BLK_CMD:
+            self._block_command(value)
+            return
+        if addr == GFX_FLUSH:
+            self.frame_count += 1
+            self.last_frame = bytes(self.vram)
+            if self.on_frame is not None:
+                self.on_frame(self.last_frame)
+            return
+        if addr in (CONSOLE_RX, TIMER_LO, TIMER_HI, RANDOM_MMIO, BLK_STATUS, GFX_INFO):
+            return  # read-only registers ignore writes
+        raise Trap(EXC_STORE_FAULT, f"unmapped MMIO write at {addr:#010x}")
+
+    def _block_command(self, command: int) -> None:
+        self.blk_status = 0
+        if command not in (1, 2):
+            self.blk_status = 2
+            return
+        sector, addr, count = self.blk_sector, self.blk_addr, self.blk_count
+        if count > 65536 or sector + count > len(self.disk) // SECTOR_SIZE:
+            self.blk_status = 1
+            return
+        if addr + count * SECTOR_SIZE > self.ram_size or addr < 0:
+            self.blk_status = 3
+            return
+        host_off = sector * SECTOR_SIZE
+        byte_count = count * SECTOR_SIZE
+        if command == 1:
+            self.ram[addr:addr + byte_count] = self.disk[host_off:host_off + byte_count]
+        else:
+            self.disk[host_off:host_off + byte_count] = self.ram[addr:addr + byte_count]
+
+    def read_u8(self, addr: int) -> int:
+        addr &= MASK32
+        self._check_priv(addr, False)
+        if addr < self.ram_size:
+            return self.ram[addr]
+        if FB_BASE <= addr < FB_BASE + FB_BYTES:
+            return self.vram[addr - FB_BASE]
+        if addr % 4 == 0 and MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            return self._mmio_read(addr) & 0xFF
+        raise Trap(EXC_LOAD_FAULT, f"load fault at {addr:#010x}")
+
+    def read_u16(self, addr: int) -> int:
+        addr &= MASK32
+        if addr & 1:
+            raise Trap(EXC_LOAD_MISALIGNED, f"misaligned halfword load at {addr:#010x}")
+        self._check_priv(addr, False)
+        if addr + 2 <= self.ram_size:
+            return self.ram[addr] | (self.ram[addr + 1] << 8)
+        if FB_BASE <= addr and addr + 2 <= FB_BASE + FB_BYTES:
+            off = addr - FB_BASE
+            return self.vram[off] | (self.vram[off + 1] << 8)
+        if addr % 4 == 0 and MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            return self._mmio_read(addr) & 0xFFFF
+        raise Trap(EXC_LOAD_FAULT, f"load fault at {addr:#010x}")
+
+    def read_u32(self, addr: int) -> int:
+        addr &= MASK32
+        if addr & 3:
+            raise Trap(EXC_LOAD_MISALIGNED, f"misaligned word load at {addr:#010x}")
+        self._check_priv(addr, False)
+        if addr + 4 <= self.ram_size:
+            return struct.unpack_from("<I", self.ram, addr)[0]
+        if FB_BASE <= addr and addr + 4 <= FB_BASE + FB_BYTES:
+            return struct.unpack_from("<I", self.vram, addr - FB_BASE)[0]
+        if MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            return self._mmio_read(addr) & MASK32
+        raise Trap(EXC_LOAD_FAULT, f"load fault at {addr:#010x}")
+
+    def write_u8(self, addr: int, value: int) -> None:
+        addr &= MASK32
+        self._check_priv(addr, True)
+        if addr < self.ram_size:
+            self.ram[addr] = value & 0xFF
+            return
+        if FB_BASE <= addr < FB_BASE + FB_BYTES:
+            self.vram[addr - FB_BASE] = value & 0xFF
+            return
+        if addr % 4 == 0 and MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            self._mmio_write(addr, value)
+            return
+        raise Trap(EXC_STORE_FAULT, f"store fault at {addr:#010x}")
+
+    def write_u16(self, addr: int, value: int) -> None:
+        addr &= MASK32
+        if addr & 1:
+            raise Trap(EXC_STORE_MISALIGNED, f"misaligned halfword store at {addr:#010x}")
+        self._check_priv(addr, True)
+        if addr + 2 <= self.ram_size:
+            self.ram[addr:addr + 2] = struct.pack("<H", value & 0xFFFF)
+            return
+        if FB_BASE <= addr and addr + 2 <= FB_BASE + FB_BYTES:
+            off = addr - FB_BASE
+            self.vram[off:off + 2] = struct.pack("<H", value & 0xFFFF)
+            return
+        if addr % 4 == 0 and MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            self._mmio_write(addr, value & 0xFFFF)
+            return
+        raise Trap(EXC_STORE_FAULT, f"store fault at {addr:#010x}")
+
+    def write_u32(self, addr: int, value: int) -> None:
+        addr &= MASK32
+        if addr & 3:
+            raise Trap(EXC_STORE_MISALIGNED, f"misaligned word store at {addr:#010x}")
+        self._check_priv(addr, True)
+        if addr + 4 <= self.ram_size:
+            struct.pack_into("<I", self.ram, addr, value & MASK32)
+            return
+        if FB_BASE <= addr and addr + 4 <= FB_BASE + FB_BYTES:
+            struct.pack_into("<I", self.vram, addr - FB_BASE, value & MASK32)
+            return
+        if MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            self._mmio_write(addr, value)
+            return
+        raise Trap(EXC_STORE_FAULT, f"store fault at {addr:#010x}")
+
+    def _fetch(self, addr: int) -> int:
+        if addr & 3:
+            raise Trap(EXC_PC_MISALIGNED, f"misaligned PC {addr:#010x}")
+        if addr + 4 > self.ram_size:
+            raise Trap(EXC_FETCH_FAULT, f"instruction fetch outside RAM at {addr:#010x}")
+        return struct.unpack_from("<I", self.ram, addr)[0]
+
+    # ------------------------------------------------------------------
+    # Traps and CSRs
+    # ------------------------------------------------------------------
+    def _enter_trap(self, fault_pc: int, cause: int, message: str = "") -> None:
+        self.csr[CSR_EPC] = fault_pc & MASK32
+        self.csr[CSR_ECAUSE] = cause & MASK32
+        old_status = self.csr[CSR_STATUS]
+        vector = self.csr[CSR_MTVEC]
+        if vector == 0:
+            self.halted = True
+            self.fault = {"cause": cause, "message": message, "pc": fault_pc}
+            self.exit_code = 128 + (cause & 0x7F)
+            self.stop_reason = StopReason("fault", message, fault_pc, cause)
+            return
+        prev_mode = old_status & 1
+        # kernel mode, interrupts disabled, previous privilege saved in bit 2
+        self.csr[CSR_STATUS] = (prev_mode << 2)
+        self.pc = vector & ~3
+
+    def _csr_read(self, addr: int) -> int:
+        if addr == CSR_CYCLE:
+            return self.retired & MASK32
+        return self.csr.get(addr, 0) & MASK32
+
+    def _csr_write(self, addr: int, value: int) -> None:
+        if (self.csr[CSR_STATUS] & 1) and addr != CSR_SCRATCH:
+            raise Trap(EXC_PRIVILEGE, f"user CSR write to {addr:#x}")
+        if addr == CSR_CYCLE:
+            return
+        self.csr[addr] = value & MASK32
+
+    # ------------------------------------------------------------------
+    # Execution
+    # ------------------------------------------------------------------
+    def _reg(self, index: int, pc: int) -> int:
+        if index == 0:
+            return 0
+        if index == 15:
+            return (pc + 4) & MASK32
+        return self.regs[index] & MASK32
+
+    def _set_reg(self, index: int, value: int) -> None:
+        if index != 0 and index != 15:
+            self.regs[index] = value & MASK32
+
+    def step(self) -> bool:
+        """Execute one instruction.  Returns False when the CPU is stopped."""
+        if self.halted:
+            return False
+        self.waiting_for_input = False
+        pc = self.pc & MASK32
+        try:
+            word = self._fetch(pc)
+        except Trap as trap:
+            self._enter_trap(pc, trap.cause, trap.message)
+            return not self.halted
+        self.pc = (pc + 4) & MASK32
+        self.cycles += 1
+        try:
+            self._execute(word, pc)
+        except Trap as trap:
+            self._enter_trap(pc, trap.cause, trap.message)
+        self.regs[0] = 0
+        self.retired += 1
+        if self.trace:
+            line = f"{pc:08x}: {word:08x} {self._disasm_for_trace(word)}"
+            self.trace_log.append(line)
+            if len(self.trace_log) > 10000:
+                del self.trace_log[:5000]
+            if self.trace_log is not None and getattr(self, "_trace_echo", False):
+                print(line)
+        return not self.halted
+
+    def _disasm_for_trace(self, word: int) -> str:
+        from .disasm import disassemble_word
+        return disassemble_word(word, self.pc - 4, self)
+
+    def _execute(self, word: int, pc: int) -> None:
+        op = (word >> 24) & 0xFF
+        rd = (word >> 20) & 0xF
+        rs1 = (word >> 16) & 0xF
+        rs2 = (word >> 12) & 0xF
+        imm16u = word & 0xFFFF
+        imm16 = isa.s16(imm16u)
+        imm20 = isa.s20(word & 0xFFFFF)
+        reg = lambda index: self._reg(index, pc)
+        setr = self._set_reg
+
+        if op == 0x00:  # nop
+            return
+        if op == 0x01:  # halt
+            self.halted = True
+            self.exit_code = (word & 0xFFFFF) & 0xFF
+            self.stop_reason = StopReason("halt", f"halt {self.exit_code}", pc)
+            return
+        if op == 0x02:  # mov
+            setr(rd, reg(rs1)); return
+        if op == 0x03:  # movi
+            setr(rd, imm16 & MASK32); return
+        if op == 0x04:  # movhi
+            setr(rd, (imm16u << 16) & MASK32); return
+        if op == 0x10:  # add
+            setr(rd, reg(rs1) + reg(rs2)); return
+        if op == 0x11:  # sub
+            setr(rd, reg(rs1) - reg(rs2)); return
+        if op == 0x12:  # mul
+            setr(rd, reg(rs1) * reg(rs2)); return
+        if op == 0x13:  # div
+            a, b = isa.s32(reg(rs1)), isa.s32(reg(rs2))
+            if b == 0:
+                raise Trap(EXC_ARITHMETIC, "signed division by zero")
+            q = abs(a) // abs(b)
+            if (a < 0) != (b < 0):
+                q = -q
+            setr(rd, q)
+            return
+        if op == 0x14:  # divu
+            a, b = reg(rs1), reg(rs2)
+            if b == 0:
+                raise Trap(EXC_ARITHMETIC, "unsigned division by zero")
+            setr(rd, a // b)
+            return
+        if op == 0x15:  # mod
+            a, b = isa.s32(reg(rs1)), isa.s32(reg(rs2))
+            if b == 0:
+                raise Trap(EXC_ARITHMETIC, "signed modulo by zero")
+            r = abs(a) % abs(b)
+            if a < 0:
+                r = -r
+            setr(rd, r)
+            return
+        if op == 0x16:  # modu
+            a, b = reg(rs1), reg(rs2)
+            if b == 0:
+                raise Trap(EXC_ARITHMETIC, "unsigned modulo by zero")
+            setr(rd, a % b)
+            return
+        if op == 0x17:
+            setr(rd, reg(rs1) & reg(rs2)); return
+        if op == 0x18:
+            setr(rd, reg(rs1) | reg(rs2)); return
+        if op == 0x19:
+            setr(rd, reg(rs1) ^ reg(rs2)); return
+        if op == 0x1A:
+            setr(rd, ~reg(rs1)); return
+        if op == 0x1B:
+            setr(rd, reg(rs1) << (reg(rs2) & 31)); return
+        if op == 0x1C:
+            setr(rd, reg(rs1) >> (reg(rs2) & 31)); return
+        if op == 0x1D:
+            setr(rd, isa.s32(reg(rs1)) >> (reg(rs2) & 31)); return
+        if op == 0x1E:
+            setr(rd, 1 if isa.s32(reg(rs1)) < isa.s32(reg(rs2)) else 0); return
+        if op == 0x1F:
+            setr(rd, 1 if reg(rs1) < reg(rs2) else 0); return
+        if op == 0x20:  # lw
+            addr = (reg(rs1) + imm16) & MASK32
+            setr(rd, self.read_u32(addr)); return
+        if op == 0x21:  # lb
+            addr = (reg(rs1) + imm16) & MASK32
+            value = self.read_u8(addr)
+            setr(rd, value - 0x100 if value & 0x80 else value); return
+        if op == 0x22:  # lbu
+            addr = (reg(rs1) + imm16) & MASK32
+            setr(rd, self.read_u8(addr)); return
+        if op == 0x23:  # lh
+            addr = (reg(rs1) + imm16) & MASK32
+            value = self.read_u16(addr)
+            setr(rd, value - 0x10000 if value & 0x8000 else value); return
+        if op == 0x24:  # lhu
+            addr = (reg(rs1) + imm16) & MASK32
+            setr(rd, self.read_u16(addr)); return
+        if op == 0x25:  # sb
+            addr = (reg(rs1) + imm16) & MASK32
+            self.write_u8(addr, reg(rd)); return
+        if op == 0x26:  # sh
+            addr = (reg(rs1) + imm16) & MASK32
+            self.write_u16(addr, reg(rd)); return
+        if op == 0x27:  # sw
+            addr = (reg(rs1) + imm16) & MASK32
+            self.write_u32(addr, reg(rd)); return
+        if op == 0x28:
+            setr(rd, reg(rs1) + imm16); return
+        if op == 0x29:
+            setr(rd, reg(rs1) - imm16); return
+        if op == 0x2A:
+            setr(rd, reg(rs1) & (imm16 & MASK32)); return
+        if op == 0x2B:
+            setr(rd, reg(rs1) | imm16u); return
+        if op == 0x2C:
+            setr(rd, reg(rs1) ^ imm16u); return
+        if op == 0x2D:
+            setr(rd, reg(rs1) << (imm16u & 31)); return
+        if op == 0x2E:
+            setr(rd, reg(rs1) >> (imm16u & 31)); return
+        if op == 0x2F:
+            setr(rd, isa.s32(reg(rs1)) >> (imm16u & 31)); return
+        if 0x40 <= op <= 0x47:  # branches (B format registers sit at bits 23..16)
+            a, b = reg((word >> 20) & 0xF), reg((word >> 16) & 0xF)
+            sa, sb = isa.s32(a), isa.s32(b)
+            take = {
+                0x40: a == b,
+                0x41: a != b,
+                0x42: sa < sb,
+                0x43: sa >= sb,
+                0x44: a < b,
+                0x45: a >= b,
+                0x46: sa > sb,
+                0x47: sa <= sb,
+            }[op]
+            if take:
+                self.pc = (pc + imm16 * 4) & MASK32
+            return
+        if op == 0x48:  # jal
+            setr(rd, (pc + 4) & MASK32)
+            self.pc = (pc + imm20 * 4) & MASK32
+            return
+        if op == 0x49:  # jalr
+            target = (reg(rs1) + imm16) & MASK32 & ~3
+            setr(rd, (pc + 4) & MASK32)
+            self.pc = target
+            return
+        if op == 0x60:  # syscall
+            raise Trap(EXC_SYSCALL, f"syscall {imm16u}", imm16u)
+        if op == 0x61:  # iret
+            old = self.csr[CSR_STATUS]
+            self.csr[CSR_STATUS] = ((old >> 2) & 1) | (old & ~7)
+            self.pc = self.csr[CSR_EPC] & MASK32
+            return
+        if op == 0x62:  # csrr: rd, csr
+            setr(rd, self._csr_read(imm16u)); return
+        if op == 0x63:  # csrw: rd is source, imm is csr
+            self._csr_write(imm16u, reg(rd)); return
+        if op == 0x64:  # wfi
+            return
+        if op == 0x65:  # ebreak
+            raise Trap(EXC_BREAKPOINT, f"breakpoint {imm16u}")
+        if op in (0x70, 0x71, 0x72, 0x73, 0x74):
+            addr = reg(rs1)
+            if op == 0x70:  # lr.w
+                value = self.read_u32(addr)
+                self.reservation_addr = addr
+                setr(rd, value)
+                return
+            if op == 0x71:  # sc.w
+                if self.reservation_addr == addr:
+                    self.write_u32(addr, reg(rs2))
+                    self.reservation_addr = None
+                    setr(rd, 0)
+                else:
+                    setr(rd, 1)
+                return
+            old = self.read_u32(addr)
+            if op == 0x72:
+                self.write_u32(addr, old + reg(rs2))
+            elif op == 0x73:
+                self.write_u32(addr, reg(rs2))
+            else:
+                self.write_u32(addr, old ^ reg(rs2))
+            setr(rd, old)
+            return
+        if op in (0x75, 0x76):
+            return
+        if op == 0x7E:  # exit rd
+            self.halted = True
+            self.exit_code = reg(rd) & 0xFF
+            self.stop_reason = StopReason("exit", f"exit {self.exit_code}", pc)
+            return
+        if op == 0x7F:  # halt imm20 (already caught by 0x01? no, 0x7F is real)
+            self.halted = True
+            self.exit_code = imm20 & 0xFF
+            self.stop_reason = StopReason("halt", f"halt {self.exit_code}", pc)
+            return
+        raise Trap(EXC_ILLEGAL, f"illegal opcode {op:#04x}")
+
+    def run(self, max_steps: int = 1_000_000, *, stop_on_input_empty: bool = False) -> StopReason:
+        """Run until halt/fault or step budget is reached."""
+        steps = 0
+        while steps < max_steps and not self.halted:
+            pc = self.pc
+            self.step()
+            steps += 1
+            if self.trace_log and getattr(self, "_trace_echo", False):
+                pass
+            if self.waiting_for_input and stop_on_input_empty:
+                self.stop_reason = StopReason("waiting_input", "waiting for console input", pc)
+                return self.stop_reason
+        if self.halted:
+            return self.stop_reason
+        self.stop_reason = StopReason("limit", f"step limit {max_steps} reached", self.pc)
+        return self.stop_reason
+
+    def run_snapshot(self, max_steps: int = 1_000_000) -> StopReason:
+        return self.run(max_steps)
+
+    def output_text(self) -> str:
+        return self.output.decode("utf-8", errors="replace")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    ram: bytes
+    vram: bytes
+    regs: tuple[int, ...]
+    pc: int
+    csr: dict[int, int]
+    halted: bool
+    exit_code: int | None
+    cycles: int
+    retired: int
+    disk: bytes
+    input: tuple[int, ...]
+    output: bytes
+    blk: tuple[int, int, int, int]
+    reservation: int | None
+    rng: int
+    frame_count: int

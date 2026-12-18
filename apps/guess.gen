@@ -1,0 +1,34 @@
+// Number guessing game using the deterministic virtual RNG device.
+use std;
+
+fn main() -> int {
+    let mut buf: [int; 32];
+    let mut secret: int = (random() & 0x7fffffff) % 100 + 1;
+    puts("Guess the number (1..100). You have 8 tries.\n");
+    let mut tries: int = 0;
+    while tries < 8 {
+        puts("guess> ");
+        let mut n: int = read_line(addr(buf), 32);
+        if n < 0 { break; }
+        if n == 0 { continue; }
+        let mut g: int = parse_int(addr(buf));
+        tries += 1;
+        if g == secret {
+            puts("Correct! You found it in ");
+            print_int(tries);
+            puts(" tries.\n");
+            return 0;
+        }
+        if g < secret {
+            puts("Too low.\n");
+        } else {
+            puts("Too high.\n");
+        }
+    }
+    if tries >= 8 {
+        puts("Out of tries. The number was ");
+        print_int(secret);
+        puts(".\n");
+    }
+    return 1;
+}

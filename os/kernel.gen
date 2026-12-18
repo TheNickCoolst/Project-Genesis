@@ -1,0 +1,32 @@
+// GENESIS-KERNEL: unikernel entry loaded by GENESIS-BOOT on the GENESIS CPU.
+// Kernel, filesystem service, runtime, standard library and shell are linked
+// into one supervisor image. Applications are loaded from GFS1 and called in
+// supervisor mode (cooperative, single address space).
+use std;
+use "shell.gen";
+
+fn main() -> int {
+    putc(27);
+    puts("[2J");
+    putc(27);
+    puts("[H");
+    puts("=====================================================\n");
+    puts("  GENESIS-OS 0.1.0  |  a self-made virtual computer\n");
+    puts("  GENESIS-ISA 32-bit  |  GFS1 filesystem  |  shell\n");
+    puts("=====================================================\n");
+    puts("Booting kernel from GFS1 disk image at LBA 512...\n");
+    let mut mount_code: int = fs_mount();
+    if mount_code == 0 {
+        puts("kernel: filesystem mounted, integrity check follows\n");
+        fs_check();
+    } else {
+        puts("KERNEL: filesystem mount failed with code ");
+        print_int(mount_code);
+        puts("\nKERNEL: recovery mode: running RAM-only shell\n");
+        puts("KERNEL: disk commands may fail until the image is repaired.\n");
+    }
+    puts("Type 'help' for commands, 'run hello.gx' to start an application.\n\n");
+    shell_run();
+    puts("\nKERNEL: halted normally.\n");
+    return 0;
+}
