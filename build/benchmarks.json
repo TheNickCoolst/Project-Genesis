@@ -1,0 +1,315 @@
+{
+  "timestamp_utc": "2026-12-18T13:17:54Z",
+  "host": {
+    "python": "3.12.3",
+    "platform": "linux"
+  },
+  "build_image_sha256": "26581d7780be0d2664c9b815e6ee2a32103e4b7f1d08d08168d621a883f8dcb5",
+  "cpu_interpretation": {
+    "iterations": 200000,
+    "runs": [
+      {
+        "wall_s": 1.007506829999329,
+        "steps": 400004,
+        "cycles": 400004,
+        "steps_per_s": 397023.61124466656,
+        "mcycles_per_s": 0.39702361124466656
+      },
+      {
+        "wall_s": 0.8863419770004839,
+        "steps": 400004,
+        "cycles": 400004,
+        "steps_per_s": 451297.59210285224,
+        "mcycles_per_s": 0.45129759210285225
+      },
+      {
+        "wall_s": 0.8649839489999067,
+        "steps": 400004,
+        "cycles": 400004,
+        "steps_per_s": 462440.9510286105,
+        "mcycles_per_s": 0.46244095102861055
+      }
+    ],
+    "best_steps_per_s": 462440.9510286105,
+    "best_mcycles_per_s": 0.46244095102861055,
+    "median_wall_s": 0.8863419770004839,
+    "steps": 400004,
+    "cycles": 400004,
+    "cycles_per_instruction": 1.0
+  },
+  "compiler": {
+    "fib": [
+      {
+        "opt": 0,
+        "compile_ms": 62.6468760001444,
+        "code_size": 10496,
+        "data_size": 260,
+        "total_size": 10788,
+        "folded": 0,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 1,
+        "compile_ms": 60.23909600025945,
+        "code_size": 10496,
+        "data_size": 260,
+        "total_size": 10788,
+        "folded": 37,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 2,
+        "compile_ms": 59.70043599972996,
+        "code_size": 10496,
+        "data_size": 260,
+        "total_size": 10788,
+        "folded": 37,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 3,
+        "compile_ms": 60.621366999839665,
+        "code_size": 10496,
+        "data_size": 260,
+        "total_size": 10788,
+        "folded": 37,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      }
+    ],
+    "sort": [
+      {
+        "opt": 0,
+        "compile_ms": 63.01661599991348,
+        "code_size": 10784,
+        "data_size": 556,
+        "total_size": 11372,
+        "folded": 0,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 1,
+        "compile_ms": 63.18735600052605,
+        "code_size": 10784,
+        "data_size": 556,
+        "total_size": 11372,
+        "folded": 40,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 2,
+        "compile_ms": 63.002976000461786,
+        "code_size": 10784,
+        "data_size": 556,
+        "total_size": 11372,
+        "folded": 40,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 3,
+        "compile_ms": 73.00130600015109,
+        "code_size": 10784,
+        "data_size": 556,
+        "total_size": 11372,
+        "folded": 40,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      }
+    ],
+    "desktop": [
+      {
+        "opt": 0,
+        "compile_ms": 197.42998800029454,
+        "code_size": 25288,
+        "data_size": 2532,
+        "total_size": 27860,
+        "folded": 0,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 1,
+        "compile_ms": 179.50277900035871,
+        "code_size": 25288,
+        "data_size": 2532,
+        "total_size": 27860,
+        "folded": 59,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 2,
+        "compile_ms": 210.18028700018476,
+        "code_size": 25288,
+        "data_size": 2532,
+        "total_size": 27860,
+        "folded": 59,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 3,
+        "compile_ms": 242.81444499956706,
+        "code_size": 25288,
+        "data_size": 2532,
+        "total_size": 27860,
+        "folded": 59,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      }
+    ],
+    "shapes": [
+      {
+        "opt": 0,
+        "compile_ms": 171.37361000004603,
+        "code_size": 21068,
+        "data_size": 2240,
+        "total_size": 23344,
+        "folded": 0,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": 0.0
+      },
+      {
+        "opt": 1,
+        "compile_ms": 143.0085110005166,
+        "code_size": 21044,
+        "data_size": 2240,
+        "total_size": 23328,
+        "folded": 43,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": -0.07
+      },
+      {
+        "opt": 2,
+        "compile_ms": 143.87602099941432,
+        "code_size": 21044,
+        "data_size": 2240,
+        "total_size": 23328,
+        "folded": 43,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": -0.07
+      },
+      {
+        "opt": 3,
+        "compile_ms": 145.23872199970356,
+        "code_size": 21044,
+        "data_size": 2240,
+        "total_size": 23328,
+        "folded": 43,
+        "branches_removed": 0,
+        "size_delta_pct_vs_opt0": -0.07
+      }
+    ]
+  },
+  "filesystem_gfs1": {
+    "file_bytes": 131072,
+    "write_mib_s": 437.797702385506,
+    "read_mib_s": 5146.150763820173,
+    "write_ms": 0.2855200000340119,
+    "read_ms": 0.024289999601023737,
+    "delete_ms": 0.08048000017879531,
+    "fsck_ms": 0.11908000033145072,
+    "small_files_create_per_s": 17454.900902876198,
+    "small_files_read_per_s": 52956.354658919205,
+    "inode": 2
+  },
+  "debug_profiler": {
+    "program": "build/apps/fib.gx",
+    "wall_s": 0.21509964799952286,
+    "steps": 39871,
+    "exit_code": 25,
+    "steps_per_s": 185360.60086945584,
+    "top_opcodes": [
+      [
+        "addi",
+        12451
+      ],
+      [
+        "lw",
+        9153
+      ],
+      [
+        "sw",
+        7361
+      ],
+      [
+        "movi",
+        2344
+      ],
+      [
+        "jal",
+        1714
+      ],
+      [
+        "beq",
+        1185
+      ],
+      [
+        "slt",
+        770
+      ],
+      [
+        "add",
+        768
+      ]
+    ],
+    "categories": {
+      "memory": 16514,
+      "arithmetic": 13942,
+      "transfer": 3142,
+      "jump": 2033,
+      "branch": 1986,
+      "bitwise": 1166,
+      "compare": 1087,
+      "control": 1
+    }
+  },
+  "boot": {
+    "boot_to_shell_exit": {
+      "wall_s": 1.4160900550004953,
+      "cycles": 789967,
+      "retired": 789967,
+      "mcycles_per_s": 0.5578508211469105,
+      "exit_code": 0,
+      "stop": "exit",
+      "output_bytes": 542
+    },
+    "boot_and_run_fib": {
+      "wall_s": 3.127131864000148,
+      "cycles": 1682973,
+      "retired": 1682973,
+      "mcycles_per_s": 0.5381842126245304,
+      "exit_code": 0,
+      "stop": "exit",
+      "output_bytes": 772
+    }
+  },
+  "gui": {
+    "desktop.gx": {
+      "wall_s": 26.192232908999358,
+      "cycles": 13727256,
+      "retired": 13727256,
+      "frames": 1,
+      "fps_wall": 0.03817925731931054,
+      "cycles_per_frame": 13727256.0,
+      "exit_code": 0,
+      "stop": "exit"
+    },
+    "shapes.gx": {
+      "wall_s": 48.55036046600071,
+      "cycles": 25836264,
+      "retired": 25836264,
+      "frames": 6,
+      "fps_wall": 0.1235830165298512,
+      "cycles_per_frame": 4306044.0,
+      "exit_code": 0,
+      "stop": "exit"
+    }
+  }
+}

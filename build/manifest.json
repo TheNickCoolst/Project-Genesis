@@ -1,0 +1,92 @@
+{
+  "opt_level": 1,
+  "artifacts": {
+    "kernel.gex": {
+      "bytes": 91236,
+      "code": 47512,
+      "data": 43684,
+      "entry": "0x00010000",
+      "fnv1a": "0x35e70ffa"
+    },
+    "apps/hello.gx": {
+      "bytes": 10072,
+      "code": 9704,
+      "data": 328,
+      "entry": "0x00302520",
+      "inode": 6,
+      "fnv1a": "0xf81390ae",
+      "folded": 36
+    },
+    "apps/calc.gx": {
+      "bytes": 14624,
+      "code": 13788,
+      "data": 800,
+      "entry": "0x003024c8",
+      "inode": 7,
+      "fnv1a": "0x581d0914",
+      "folded": 40
+    },
+    "apps/fib.gx": {
+      "bytes": 10788,
+      "code": 10496,
+      "data": 260,
+      "entry": "0x0030271c",
+      "inode": 8,
+      "fnv1a": "0x85314b12",
+      "folded": 37
+    },
+    "apps/guess.gx": {
+      "bytes": 10960,
+      "code": 10252,
+      "data": 672,
+      "entry": "0x003024c8",
+      "inode": 9,
+      "fnv1a": "0x081c7a0c",
+      "folded": 42
+    },
+    "apps/sort.gx": {
+      "bytes": 11372,
+      "code": 10784,
+      "data": 556,
+      "entry": "0x003024c8",
+      "inode": 10,
+      "fnv1a": "0x661684ee",
+      "folded": 40
+    },
+    "apps/monitor.gx": {
+      "bytes": 12372,
+      "code": 10344,
+      "data": 1988,
+      "entry": "0x003024c8",
+      "inode": 11,
+      "fnv1a": "0xe321e641",
+      "folded": 52
+    },
+    "apps/desktop.gx": {
+      "bytes": 27860,
+      "code": 25288,
+      "data": 2532,
+      "entry": "0x003051f8",
+      "inode": 12,
+      "fnv1a": "0x5ad1eb95",
+      "folded": 59
+    },
+    "apps/shapes.gx": {
+      "bytes": 23328,
+      "code": 21044,
+      "data": 2240,
+      "entry": "0x00303fd4",
+      "inode": 13,
+      "fnv1a": "0x3c0be318",
+      "folded": 43
+    },
+    "genesis.img": {
+      "bytes": 1310720,
+      "sha256": "26581d7780be0d2664c9b815e6ee2a32103e4b7f1d08d08168d621a883f8dcb5",
+      "fs_lba": 512,
+      "fs_blocks": 2048,
+      "block_size": 512,
+      "files": 12
+    }
+  }
+}
