@@ -100,12 +100,24 @@ sysinfo
 exit
 ```
 
-Der Scheduler ist Round-Robin mit Quantum 2000 Timer-Ticks (deterministisch Zyklen,
-sonst Host-Mikrosekunden) und Timer-Präemption; zusätzlich gibt `SYS_YIELD` freiwillig
-ab. Maximal 7 User-Prozesse laufen gleichzeitig; die Shell selbst ist PID 0, läuft mit
-Interrupts aus und gibt per `SYS_YIELD` ab, während sie auf Kinder wartet. Es gibt
-noch keine Datei-Syscalls, keine Signale/Kill, keine Threads/IPC, kein Paging und
-keinen Heap (siehe `ABI_SPECIFICATION.md`, `LIMITATIONS.md`).
+Der Scheduler ist Prioritäts-Round-Robin mit drei Stufen (0 hoch, 1 normal, 2 niedrig) und
+Quantum 1000/2000/4000 Timer-Ticks (deterministisch Zyklen, sonst Host-Mikrosekunden)
+sowie Timer-Präemption; zusätzlich gibt `SYS_YIELD` freiwillig ab. Maximal 7 User-Prozesse laufen gleichzeitig; die Shell selbst ist PID 0, läuft mit
+Interrupts aus und gibt per `SYS_YIELD` ab, während sie auf Kinder wartet. User-Apps
+können GFS1-Dateien über `sys_open/sys_read/sys_write/sys_close` (Wortdateien, fds
+`3..6`, ein Writer global) lesen/schreiben und einen Bump-Heap (`heap_init`,
+`heap_alloc` auf `SYS_BRK`) nutzen. Es gibt noch keine Signale/Kill, keine
+Threads und kein Paging (siehe `ABI_SPECIFICATION.md`, `LIMITATIONS.md`). Weitere
+Shell-Befehle: `prio <pid> <0..2>` (0 hoch, 1 normal, 2 niedrig; Quantum 1000/2000/4000
+Timer-Ticks), `limit <pid> <n>` (höchstens n Timer-Quanten, 0 = aus; danach Timeout mit
+Exit 124). User-Apps haben eine FIFO-IPC-Warteschlange (bis 4 Nachrichten à 32 Wörter;
+`sys_send`/`sys_recv` nicht blockierend, `sys_recv_wait` blockierend), Signale
+(`sys_kill`/Shell `kill <pid> [sig]`, Signale 1..31, Exit `128+sig`, Meldung
+`[program killed by signal N]`) sowie `sys_setprio`/`sys_getprio`.
+Shell-Werkzeuge: `wc`, `head`, `tail`, `grep [-n|-c]`, `calc`, `sleep <ticks>`,
+Mehrfach-Argumente für `rm` und `touch`.
+Der Heap hat `heap_alloc` und `heap_free` (8-Byte-Header, First-Fit-Frei-Liste,
+Nutzbytes werden bei jeder Zuteilung genullt; keine Koaleszenz/`realloc`).
 
 ## 5. Host-Werkzeuge
 

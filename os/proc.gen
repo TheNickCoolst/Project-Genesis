@@ -24,6 +24,33 @@ const SCHED_QUANTUM: int = 2000;
 const EXC_SYSCALL_CAUSE: int = 8;
 const EXC_TIMER_CAUSE: int = 12;
 
+// File-descriptor ABI: fd 1 is the console, fd 3..6 are file descriptors.
+const KFILE_FD_BASE: int = 3;
+const MAX_FDS: int = 4;
+const FD_READ: int = 0;
+const FD_WRITE: int = 1;
+const FD_TABLE_SIZE: int = 32;
+// The single write buffer reuses the loader staging area (0x80000) while user
+// processes run; 192000 bytes = 375 sectors, below the trap stack at 0xE0000.
+const FILE_BUF: int = 0x00080000;
+const FILE_BUF_BYTES: int = 192000;
+const PATH_MAX: int = 31;
+const NAME_MAX: int = 23;
+
+// Scheduler priorities: 0 high, 1 normal (default), 2 low.
+const SPRIO_HIGH: int = 0;
+const SPRIO_NORMAL: int = 1;
+const SPRIO_LOW: int = 2;
+const SPRIO_LEVELS: int = 3;
+// IPC: up to 4 queued messages per process, each up to 32 words.
+const MAILBOX_WORDS: int = 32;
+const MAILBOX_MSGS: int = 4;
+const MAILBOX_DATA_WORDS: int = 1024;
+const WAIT_IPC: int = 0 - 1;
+// Signal numbers accepted by KILL(pid, sig): 1..31.
+const SIGNAL_MIN: int = 1;
+const SIGNAL_MAX: int = 31;
+
 const CSR_STATUS_ADDR: int = 0x100;
 const CSR_EPC_ADDR: int = 0x101;
 const CSR_ECAUSE_ADDR: int = 0x102;
@@ -43,7 +70,24 @@ var proc_fault: [int; 8];
 var proc_fault_pc: [int; 8];
 var proc_wait_for: [int; 8];
 var proc_switches: [int; 8];
+var proc_heap_start: [int; 8];
+var proc_heap_brk: [int; 8];
+var proc_prio: [int; 8];
+var proc_limit: [int; 8];
+var proc_quanta: [int; 8];
+var proc_timeout: [int; 8];
+var proc_signal: [int; 8];
+var mb_head: [int; 8];
+var mb_count: [int; 8];
+var mb_len: [int; 32];
+var mb_data: [int; 1024];
 var proc_ctx: [int; 128];
+var fd_ino: [int; 32];
+var fd_off: [int; 32];
+var fd_mode: [int; 32];
+var io_path: [int; 32];
+var write_owner_pid: int = 0;
+var write_owner_slot: int = 0;
 var current_pid: int = 0;
 var sched_irqs: int = 0;
 var sched_switches: int = 0;
@@ -86,8 +130,19 @@ fn proc_wake_waiters(child: int) {
     }
 }
 
+// Wake a process blocked in RECV_WAIT once a message is in its queue.
+fn proc_wake_ipc(pid: int) {
+    if proc_state[pid] == ST_WAITING && proc_wait_for[pid] == WAIT_IPC {
+        proc_wait_for[pid] = 0;
+        proc_state[pid] = ST_READY;
+    }
+}
+
 fn proc_mark_exited(pid: int, code: int, fault_cause: int, fault_pc: int) {
+    proc_close_all(pid);
     proc_exit[pid] = code & 255;
+    proc_timeout[pid] = 0;
+    proc_signal[pid] = 0;
     // Zero means a normal exit; faults store cause + 1 so cause 0 is distinct.
     proc_fault[pid] = fault_cause + 1;
     proc_fault_pc[pid] = fault_pc;
@@ -95,20 +150,72 @@ fn proc_mark_exited(pid: int, code: int, fault_cause: int, fault_pc: int) {
     proc_wake_waiters(pid);
 }
 
-// Select the next READY process round-robin, starting after the current PID.
+fn proc_mark_timeout(pid: int) {
+    proc_close_all(pid);
+    proc_exit[pid] = 124;
+    proc_fault[pid] = 0;
+    proc_fault_pc[pid] = 0;
+    proc_timeout[pid] = 1;
+    proc_signal[pid] = 0;
+    proc_state[pid] = ST_EXITED;
+    proc_wake_waiters(pid);
+}
+
+fn proc_mark_killed(pid: int, sig: int) {
+    proc_close_all(pid);
+    proc_exit[pid] = (128 + sig) & 255;
+    proc_fault[pid] = 0;
+    proc_fault_pc[pid] = 0;
+    proc_timeout[pid] = 0;
+    proc_signal[pid] = sig;
+    proc_state[pid] = ST_EXITED;
+    proc_wake_waiters(pid);
+}
+
+// Send a signal (1..31) to an active user process; default action terminates
+// it with exit code 128 + sig.  Returns 0, -11 bad/inactive pid, -14 bad sig.
+fn proc_send_signal(target: int, sig: int) -> int {
+    if target <= 0 || target >= MAX_PROCS {
+        return 0 - 11;
+    }
+    if proc_state[target] == ST_FREE || proc_state[target] == ST_EXITED {
+        return 0 - 11;
+    }
+    if sig < SIGNAL_MIN || sig > SIGNAL_MAX {
+        return 0 - 14;
+    }
+    proc_mark_killed(target, sig);
+    return 0;
+}
+
+// Quantum in timer ticks for a priority level.
+fn proc_quantum_for(prio: int) -> int {
+    if prio == SPRIO_HIGH {
+        return sched_quantum / 2;
+    }
+    if prio == SPRIO_LOW {
+        return sched_quantum * 2;
+    }
+    return sched_quantum;
+}
+
+// Select the next READY process: highest priority first (level 0 beats 1 beats
+// 2), round-robin within the same priority starting after the current PID.
 // PID 0 (kernel shell) participates when it is READY; it runs with interrupts
 // disabled and therefore yields explicitly while waiting for a child.
 fn proc_schedule(current: int) -> int {
     let mut next: int = 0 - 1;
+    let mut best: int = 99;
     let mut step: int = 1;
     while step <= MAX_PROCS {
         let mut cand: int = (current + step) % MAX_PROCS;
         if proc_state[cand] == ST_READY {
-            next = cand;
-            step = MAX_PROCS + 1;
-        } else {
-            step += 1;
+            if next < 0 || proc_prio[cand] < best {
+                next = cand;
+                best = proc_prio[cand];
+            }
         }
+        step += 1;
     }
     if next < 0 {
         // Safety net: never leave the CPU without a context.
@@ -138,7 +245,8 @@ fn proc_schedule(current: int) -> int {
         csrw(CSR_USIZE_ADDR, USER_SIZE);
         // TIMECMP must use the same clock the CPU compares against:
         // TIMER_LO (cycles when deterministic, host microseconds otherwise).
-        let mut deadline: int = ticks() + sched_quantum;
+        // The quantum length depends on the priority of the selected process.
+        let mut deadline: int = ticks() + proc_quantum_for(proc_prio[next]);
         if deadline == 0 {
             deadline = 1;
         }
@@ -156,6 +264,43 @@ fn proc_prepare_current(pid: int) {
         csrw(CSR_UBASE_ADDR, proc_slot[pid]);
         csrw(CSR_USIZE_ADDR, USER_SIZE);
     }
+}
+
+fn proc_user_ptr_ok(pid: int, vaddr: int) -> bool {
+    if pid <= 0 || pid >= MAX_PROCS {
+        return false;
+    }
+    if (vaddr & 3) != 0 {
+        return false;
+    }
+    if vaddr < USER_VBASE || vaddr >= USER_VBASE + USER_SIZE {
+        return false;
+    }
+    return true;
+}
+
+// Copy a NUL-terminated user word-string into the kernel path buffer.
+fn proc_copy_path(pid: int, vaddr: int) -> bool {
+    let mut dst: int = raw(addr(io_path));
+    let mut a: int = vaddr;
+    let mut i: int = 0;
+    while i < PATH_MAX - 1 {
+        if !proc_user_ptr_ok(pid, a) {
+            write32(dst, 0);
+            return false;
+        }
+        let mut c: int = read32(proc_slot[pid] + (a - USER_VBASE));
+        if c == 0 {
+            write32(dst, 0);
+            return i > 0;
+        }
+        write32(dst, c);
+        dst += 4;
+        a += 4;
+        i += 1;
+    }
+    write32(dst, 0);
+    return false;
 }
 
 fn proc_user_range_ok(pid: int, vaddr: int, words: int) -> bool {
@@ -200,6 +345,391 @@ fn proc_sys_write(pid: int, fd: int, vaddr: int, words: int) -> int {
         i += 1;
     }
     return words;
+}
+
+// Commit the buffered content of a write-mode descriptor to GFS1.
+// Returns 0 or -7 on disk-full / I/O error (the file is left empty).
+fn proc_file_commit(pid: int, slot: int) -> int {
+    let mut idx: int = pid * MAX_FDS + slot;
+    let mut ino: int = fd_ino[idx];
+    let mut new_size: int = fd_off[idx];
+    if inode_read(ino) != 1 {
+        return 0 - 7;
+    }
+    let mut old_first: int = cur_inode[2];
+    let mut old_size: int = cur_inode[1];
+    let mut old_blocks: int = (old_size + 511) / 512;
+    if old_blocks > 0 && old_first >= DATA_START {
+        bm_free_run(old_first, old_blocks);
+    }
+    let mut new_blocks: int = (new_size + 511) / 512;
+    let mut first: int = 0;
+    if new_blocks > 0 {
+        first = bm_alloc_contiguous(new_blocks);
+        if first == 0 {
+            inode_read(ino);
+            cur_inode[1] = 0;
+            cur_inode[2] = 0;
+            inode_write(ino);
+            return 0 - 7;
+        }
+        if blk_write_many(FS_LBA + first, FILE_BUF, new_blocks) != 0 {
+            bm_free_run(first, new_blocks);
+            inode_read(ino);
+            cur_inode[1] = 0;
+            cur_inode[2] = 0;
+            inode_write(ino);
+            return 0 - 7;
+        }
+    }
+    if inode_read(ino) != 1 {
+        if new_blocks > 0 {
+            bm_free_run(first, new_blocks);
+        }
+        return 0 - 7;
+    }
+    cur_inode[1] = new_size;
+    cur_inode[2] = first;
+    if inode_write(ino) != 0 {
+        if new_blocks > 0 {
+            bm_free_run(first, new_blocks);
+        }
+        return 0 - 7;
+    }
+    return 0;
+}
+
+fn proc_fd_close_slot(pid: int, slot: int) -> int {
+    let mut idx: int = pid * MAX_FDS + slot;
+    if fd_ino[idx] == 0 {
+        return 0 - 3;
+    }
+    let mut result: int = 0;
+    if fd_mode[idx] == FD_WRITE {
+        result = proc_file_commit(pid, slot);
+        if write_owner_pid == pid && write_owner_slot == slot {
+            write_owner_pid = 0;
+            write_owner_slot = 0;
+        }
+    }
+    fd_ino[idx] = 0;
+    fd_off[idx] = 0;
+    fd_mode[idx] = 0;
+    return result;
+}
+
+// Close every open descriptor of a process (used on exit and faults).
+fn proc_close_all(pid: int) {
+    let mut k: int = 0;
+    while k < MAX_FDS {
+        if fd_ino[pid * MAX_FDS + k] != 0 {
+            proc_fd_close_slot(pid, k);
+        }
+        k += 1;
+    }
+}
+
+// SYS_OPEN(path, flags): flags 0 = read-only, 1 = create/truncate for write.
+// Write mode accepts only root-level names of 1..23 characters.
+fn proc_sys_open(pid: int, vaddr: int, flags: int) -> int {
+    if flags != 0 && flags != 1 {
+        return 0 - 6;
+    }
+    if !proc_copy_path(pid, vaddr) {
+        return 0 - 2;
+    }
+    let mut slot: int = 0 - 1;
+    let mut k: int = 0;
+    while k < MAX_FDS && slot < 0 {
+        if fd_ino[pid * MAX_FDS + k] == 0 {
+            slot = k;
+        }
+        k += 1;
+    }
+    if slot < 0 {
+        return 0 - 5;
+    }
+    if flags == 0 {
+        let mut ino: int = fs_resolve(as_ptr(raw(addr(io_path))));
+        if ino == 0 {
+            return 0 - 4;
+        }
+        if inode_read(ino) != 1 {
+            return 0 - 8;
+        }
+        let mut idx: int = pid * MAX_FDS + slot;
+        fd_ino[idx] = ino;
+        fd_off[idx] = 0;
+        fd_mode[idx] = FD_READ;
+        return KFILE_FD_BASE + slot;
+    }
+    if write_owner_pid != 0 {
+        return 0 - 10;
+    }
+    let mut name_ok: bool = true;
+    let mut base: int = raw(addr(io_path));
+    let mut n: int = 0;
+    let mut c: int = read32(base);
+    while c != 0 {
+        if c == 47 || n >= NAME_MAX {
+            name_ok = false;
+            break;
+        }
+        n += 1;
+        base += 4;
+        c = read32(base);
+    }
+    if !name_ok || n == 0 {
+        return 0 - 7;
+    }
+    let mut ino2: int = fs_resolve(as_ptr(raw(addr(io_path))));
+    if ino2 != 0 {
+        let mut kind: int = inode_read(ino2);
+        if kind == 2 {
+            return 0 - 8;
+        }
+        if kind < 0 {
+            return 0 - 7;
+        }
+        if fs_delete(as_ptr(raw(addr(io_path)))) != 0 {
+            return 0 - 7;
+        }
+    }
+    ino2 = fs_create_file(as_ptr(raw(addr(io_path))), as_ptr(FILE_BUF), 0);
+    if ino2 == 0 {
+        return 0 - 7;
+    }
+    let mut idx2: int = pid * MAX_FDS + slot;
+    fd_ino[idx2] = ino2;
+    fd_off[idx2] = 0;
+    fd_mode[idx2] = FD_WRITE;
+    write_owner_pid = pid;
+    write_owner_slot = slot;
+    return KFILE_FD_BASE + slot;
+}
+
+// SYS_READ(fd, user_ptr, words): copy file words into a validated user buffer.
+fn proc_sys_read(pid: int, fd: int, vaddr: int, words: int) -> int {
+    if fd < KFILE_FD_BASE || fd >= KFILE_FD_BASE + MAX_FDS {
+        return 0 - 3;
+    }
+    let mut idx: int = pid * MAX_FDS + (fd - KFILE_FD_BASE);
+    if fd_ino[idx] == 0 {
+        return 0 - 3;
+    }
+    if fd_mode[idx] != FD_READ {
+        return 0 - 9;
+    }
+    if !proc_user_range_ok(pid, vaddr, words) {
+        return 0 - 2;
+    }
+    if words == 0 {
+        return 0;
+    }
+    let mut ino: int = fd_ino[idx];
+    if inode_read(ino) != 1 {
+        return 0 - 7;
+    }
+    let mut size: int = cur_inode[1];
+    let mut first: int = cur_inode[2];
+    let mut off: int = fd_off[idx];
+    if off >= size {
+        return 0;
+    }
+    let mut avail: int = size - off;
+    let mut want: int = words * 4;
+    if want > avail {
+        want = avail;
+    }
+    let mut count_words: int = want / 4;
+    if count_words == 0 {
+        return 0;
+    }
+    let mut dst: int = proc_slot[pid] + (vaddr - USER_VBASE);
+    let mut pos: int = off;
+    let mut remaining: int = count_words;
+    while remaining > 0 {
+        let mut sector_index: int = pos / 512;
+        let mut intra_word: int = (pos % 512) / 4;
+        if blk_read(FS_LBA + first + sector_index, addr(secbuf)) != 0 {
+            return 0 - 7;
+        }
+        let mut in_sector: int = 128 - intra_word;
+        let mut n: int = remaining;
+        if n > in_sector {
+            n = in_sector;
+        }
+        let mut i: int = 0;
+        while i < n {
+            write32(dst, secbuf[intra_word + i]);
+            dst += 4;
+            i += 1;
+        }
+        pos += n * 4;
+        remaining -= n;
+    }
+    fd_off[idx] = off + count_words * 4;
+    return count_words;
+}
+
+// SYS_WRITE for file descriptors: append user words to the write buffer.
+fn proc_sys_file_write(pid: int, fd: int, vaddr: int, words: int) -> int {
+    if fd < KFILE_FD_BASE || fd >= KFILE_FD_BASE + MAX_FDS {
+        return 0 - 3;
+    }
+    let mut idx: int = pid * MAX_FDS + (fd - KFILE_FD_BASE);
+    if fd_ino[idx] == 0 {
+        return 0 - 3;
+    }
+    if fd_mode[idx] != FD_WRITE {
+        return 0 - 9;
+    }
+    if !proc_user_range_ok(pid, vaddr, words) {
+        return 0 - 2;
+    }
+    if write_owner_pid != pid || write_owner_slot != (fd - KFILE_FD_BASE) {
+        return 0 - 10;
+    }
+    let mut off: int = fd_off[idx];
+    let mut bytes: int = words * 4;
+    if off + bytes > FILE_BUF_BYTES {
+        return 0 - 7;
+    }
+    let mut src: int = proc_slot[pid] + (vaddr - USER_VBASE);
+    let mut i: int = 0;
+    while i < words {
+        write32(FILE_BUF + off + i * 4, read32(src + i * 4));
+        i += 1;
+    }
+    fd_off[idx] = off + bytes;
+    return words;
+}
+
+fn proc_sys_close(pid: int, fd: int) -> int {
+    if fd < KFILE_FD_BASE || fd >= KFILE_FD_BASE + MAX_FDS {
+        return 0 - 3;
+    }
+    return proc_fd_close_slot(pid, fd - KFILE_FD_BASE);
+}
+
+// SYS_BRK(addr): query (addr=0) or grow/shrink the zeroed heap.
+// The heap lives between the loaded image and the user trampoline.
+fn proc_sys_brk(pid: int, addr: int) -> int {
+    if pid <= 0 || pid >= MAX_PROCS {
+        return 0 - 1;
+    }
+    let mut cur: int = proc_heap_brk[pid];
+    if addr == 0 {
+        return cur;
+    }
+    if addr < proc_heap_start[pid] || addr > USER_TRAMPOLINE {
+        return 0 - 1;
+    }
+    if (addr & 3) != 0 {
+        return 0 - 1;
+    }
+    if addr > cur {
+        let mut p: int = proc_slot[pid] + (cur - USER_VBASE);
+        let mut left: int = (addr - cur) / 4;
+        while left > 0 {
+            write32(p, 0);
+            p += 4;
+            left -= 1;
+        }
+    }
+    proc_heap_brk[pid] = addr;
+    return addr;
+}
+
+// Non-blocking IPC: append a message (0..32 words) to the target's queue
+// (up to 4 messages, FIFO).  Wakes a target blocked in RECV_WAIT.
+// Errors: -2 pointer, -11 bad/inactive target, -12 queue full, -13 too large.
+fn proc_sys_send(sender: int, target: int, vaddr: int, words: int) -> int {
+    if target <= 0 || target >= MAX_PROCS {
+        return 0 - 11;
+    }
+    if proc_state[target] == ST_FREE || proc_state[target] == ST_EXITED {
+        return 0 - 11;
+    }
+    if !proc_user_range_ok(sender, vaddr, words) {
+        return 0 - 2;
+    }
+    if words > MAILBOX_WORDS {
+        return 0 - 13;
+    }
+    if mb_count[target] >= MAILBOX_MSGS {
+        return 0 - 12;
+    }
+    let mut slot: int = (mb_head[target] + mb_count[target]) % MAILBOX_MSGS;
+    let mut src: int = proc_slot[sender] + (vaddr - USER_VBASE);
+    let mut base: int = target * (MAILBOX_MSGS * MAILBOX_WORDS) + slot * MAILBOX_WORDS;
+    let mut i: int = 0;
+    while i < words {
+        mb_data[base + i] = read32(src + i * 4);
+        i += 1;
+    }
+    mb_len[target * MAILBOX_MSGS + slot] = words;
+    mb_count[target] += 1;
+    proc_wake_ipc(target);
+    return words;
+}
+
+// Pop the oldest queued message into a validated user buffer.
+// Returns word count, 0 when the queue is empty, -2 pointer, -13 buffer small
+// (the message stays in the queue).
+fn proc_sys_recv(pid: int, vaddr: int, words: int) -> int {
+    if !proc_user_range_ok(pid, vaddr, words) {
+        return 0 - 2;
+    }
+    if mb_count[pid] == 0 {
+        return 0;
+    }
+    let mut slot: int = mb_head[pid];
+    let mut len: int = mb_len[pid * MAILBOX_MSGS + slot];
+    if words < len {
+        return 0 - 13;
+    }
+    let mut dst: int = proc_slot[pid] + (vaddr - USER_VBASE);
+    let mut base: int = pid * (MAILBOX_MSGS * MAILBOX_WORDS) + slot * MAILBOX_WORDS;
+    let mut i: int = 0;
+    while i < len {
+        write32(dst + i * 4, mb_data[base + i]);
+        i += 1;
+    }
+    mb_head[pid] = (slot + 1) % MAILBOX_MSGS;
+    mb_count[pid] -= 1;
+    return len;
+}
+
+// Kernel helper for the shell: set a process priority (0 high, 1 normal, 2 low).
+fn proc_set_priority(pid: int, prio: int) -> int {
+    if pid <= 0 || pid >= MAX_PROCS {
+        return 0 - 1;
+    }
+    if proc_state[pid] == ST_FREE || proc_state[pid] == ST_EXITED {
+        return 0 - 1;
+    }
+    if prio < 0 || prio >= SPRIO_LEVELS {
+        return 0 - 1;
+    }
+    proc_prio[pid] = prio;
+    return 0;
+}
+
+// Kernel helper for the shell: limit a process to N timer quanta (0 = none).
+fn proc_set_limit(pid: int, quanta: int) -> int {
+    if pid <= 0 || pid >= MAX_PROCS {
+        return 0 - 1;
+    }
+    if proc_state[pid] == ST_FREE || proc_state[pid] == ST_EXITED {
+        return 0 - 1;
+    }
+    if quanta < 0 {
+        return 0 - 1;
+    }
+    proc_limit[pid] = quanta;
+    proc_quanta[pid] = 0;
+    return 0;
 }
 
 // Returns 1 when the scheduler should pick another process, else 0.
@@ -251,7 +781,50 @@ fn proc_handle_syscall(pid: int) -> int {
     } else if num == SYS_GFX_INFO {
         result = read32(GFX_INFO);
     } else if num == SYS_WRITE {
-        result = proc_sys_write(pid, arg0, arg1, arg2);
+        if arg0 == 1 {
+            result = proc_sys_write(pid, arg0, arg1, arg2);
+        } else {
+            result = proc_sys_file_write(pid, arg0, arg1, arg2);
+        }
+    } else if num == SYS_OPEN {
+        result = proc_sys_open(pid, arg0, arg1);
+    } else if num == SYS_READ {
+        result = proc_sys_read(pid, arg0, arg1, arg2);
+    } else if num == SYS_CLOSE {
+        result = proc_sys_close(pid, arg0);
+    } else if num == SYS_BRK {
+        result = proc_sys_brk(pid, arg0);
+    } else if num == SYS_SETPRIO {
+        if arg0 >= 0 && arg0 < SPRIO_LEVELS {
+            proc_prio[pid] = arg0;
+            result = 0;
+        } else {
+            result = 0 - 1;
+        }
+    } else if num == SYS_GETPRIO {
+        result = proc_prio[pid];
+    } else if num == SYS_SEND {
+        result = proc_sys_send(pid, arg0, arg1, arg2);
+    } else if num == SYS_RECV {
+        result = proc_sys_recv(pid, arg0, arg1);
+    } else if num == SYS_RECV_WAIT {
+        if !proc_user_range_ok(pid, arg0, arg1) {
+            result = 0 - 2;
+        } else if mb_count[pid] == 0 {
+            // Block: keep the PC at the syscall so RECV_WAIT retries on wake.
+            proc_ctx[base + 14] -= 4;
+            proc_state[pid] = ST_WAITING;
+            proc_wait_for[pid] = WAIT_IPC;
+            // Keep a0..a3 untouched so the retried syscall sees the same args.
+            return 1;
+        } else {
+            result = proc_sys_recv(pid, arg0, arg1);
+        }
+    } else if num == SYS_KILL {
+        result = proc_send_signal(arg0, arg1);
+        if result == 0 && arg0 == pid {
+            resched = 1;
+        }
     } else {
         // Unknown syscall number: report -1 to the caller, no trap.
         result = 0 - 1;
@@ -272,9 +845,18 @@ fn trap_handler() -> int {
         }
     } else if cause == EXC_TIMER_CAUSE && from_user && pid > 0 && pid < MAX_PROCS {
         sched_irqs += 1;
+        let timed_out: bool = proc_limit[pid] > 0 && proc_quanta[pid] + 1 >= proc_limit[pid];
         if proc_state[pid] == ST_RUNNING {
-            proc_state[pid] = ST_READY;
-            resched = 1;
+            if timed_out {
+                proc_mark_timeout(pid);
+                resched = 1;
+            } else {
+                if proc_limit[pid] > 0 {
+                    proc_quanta[pid] += 1;
+                }
+                proc_state[pid] = ST_READY;
+                resched = 1;
+            }
         }
     } else {
         if from_user && pid > 0 && pid < MAX_PROCS {
@@ -315,6 +897,30 @@ fn proc_init() {
         proc_switches[pid] = 0;
         proc_clear_context(pid);
     }
+    for idx in 0..FD_TABLE_SIZE {
+        fd_ino[idx] = 0;
+        fd_off[idx] = 0;
+        fd_mode[idx] = 0;
+    }
+    for pid in 0..MAX_PROCS {
+        proc_heap_start[pid] = 0;
+        proc_heap_brk[pid] = 0;
+        proc_prio[pid] = SPRIO_NORMAL;
+        proc_limit[pid] = 0;
+        proc_quanta[pid] = 0;
+        proc_timeout[pid] = 0;
+        proc_signal[pid] = 0;
+        mb_head[pid] = 0;
+        mb_count[pid] = 0;
+    }
+    for ml in 0..32 {
+        mb_len[ml] = 0;
+    }
+    for mi in 0..1024 {
+        mb_data[mi] = 0;
+    }
+    write_owner_pid = 0;
+    write_owner_slot = 0;
     proc_state[0] = ST_RUNNING;
     current_pid = 0;
     sched_irqs = 0;
@@ -429,6 +1035,26 @@ fn proc_spawn(path: ptr) -> int {
     proc_fault_pc[pid] = 0;
     proc_wait_for[pid] = 0;
     proc_switches[pid] = 0;
+    // Heap starts at the first 16-byte boundary after the loaded image and
+    // may grow up to the user trampoline at 0x00330000.
+    let mut heap_base: int = (USER_VBASE + payload + 15) & (0 - 16);
+    proc_heap_start[pid] = heap_base;
+    proc_heap_brk[pid] = heap_base;
+    proc_prio[pid] = SPRIO_NORMAL;
+    proc_limit[pid] = 0;
+    proc_quanta[pid] = 0;
+    proc_timeout[pid] = 0;
+    proc_signal[pid] = 0;
+    mb_head[pid] = 0;
+    mb_count[pid] = 0;
+    for ml in 0..MAILBOX_MSGS {
+        mb_len[pid * MAILBOX_MSGS + ml] = 0;
+    }
+    for fk in 0..MAX_FDS {
+        fd_ino[pid * MAX_FDS + fk] = 0;
+        fd_off[pid * MAX_FDS + fk] = 0;
+        fd_mode[pid * MAX_FDS + fk] = 0;
+    }
     proc_state[pid] = ST_READY;
     return pid;
 }
@@ -467,6 +1093,27 @@ fn proc_reap(pid: int) -> int {
     proc_fault[pid] = 0;
     proc_fault_pc[pid] = 0;
     proc_wait_for[pid] = 0;
+    proc_heap_start[pid] = 0;
+    proc_heap_brk[pid] = 0;
+    proc_prio[pid] = SPRIO_NORMAL;
+    proc_limit[pid] = 0;
+    proc_quanta[pid] = 0;
+    proc_timeout[pid] = 0;
+    proc_signal[pid] = 0;
+    mb_head[pid] = 0;
+    mb_count[pid] = 0;
+    let mut ml: int = 0;
+    while ml < MAILBOX_MSGS {
+        mb_len[pid * MAILBOX_MSGS + ml] = 0;
+        ml += 1;
+    }
+    let mut fk: int = 0;
+    while fk < MAX_FDS {
+        fd_ino[pid * MAX_FDS + fk] = 0;
+        fd_off[pid * MAX_FDS + fk] = 0;
+        fd_mode[pid * MAX_FDS + fk] = 0;
+        fk += 1;
+    }
     proc_clear_context(pid);
     return 0;
 }

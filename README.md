@@ -27,7 +27,7 @@ python3 -m genesis boot build/genesis.img
 python3 -m genesis boot build/genesis.img \
   --input "run desktop.gx\nexit\n" --frame build/desktop.png
 
-# 4. Automatisierte Tests (176 Tests; --fast überspringt die langen GUI-Frames)
+# 4. Automatisierte Tests (179 Tests; --fast überspringt die langen GUI-Frames)
 python3 -m genesis test --json build/test_results.json
 
 # 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
@@ -39,9 +39,13 @@ python3 tools/bench.py --ir-only --ir-opt 3 --ir-json build/ir_o3.json   # O3 ge
 Nützliche Shell-Befehle nach dem Boot: `help`, `ls`, `cat readme.txt [datei2 …]`, `write`,
 `touch`, `cp`, `mv`, `edit`, `rm`, `mkdir`, `stat`,
 `run hello.gx|calc.gx|fib.gx|guess.gx|sort.gx|monitor.gx|desktop.gx|shapes.gx`,
-`spawn <app.gx>`, `wait [pid]`, `ps`, `sh demo.sh`, `fsck`, `history`, `sysinfo`, `exit`.
+`spawn <app.gx>`, `wait [pid]`, `ps`, `prio <pid> <0..2>`, `limit <pid> <n>`,
+`kill <pid> [sig]`, `wc`, `head`, `tail`, `grep [-n|-c]`, `calc`, `sleep`, `sh demo.sh`, `fsck`,
+`history`, `sysinfo`, `exit`.
 Apps laufen im User-Modus in eigenen 256-KiB-Slots; die Shell ist PID 0 und der
-Round-Robin-Scheduler präemptiert User-Prozesse per Timer (Quantum 2000 Timer-Ticks).
+Prioritäts-Round-Robin-Scheduler präemptiert User-Prozesse per Timer (Quantum 1000/2000/4000
+Timer-Ticks für Priorität 0/1/2; Zeitlimit in Quanten, Timeout mit Exit 124; IPC-FIFO mit
+4 Nachrichten und blockierendem `RECV_WAIT`; Signale per `kill`/`SYS_KILL`).
 Vor jeder Slot-Wiederverwendung wird der Slot vollständig genullt; `SCRATCH` wird bei
 jedem Prozesswechsel genullt.
 
@@ -74,18 +78,26 @@ python3 tools/mkfs.py --help
 | Standardbibliothek (`std`, `gfx`) | implementiert (Teilmenge), getestet | `lib/std.gen`, `lib/gfx.gen` |
 | Bootloader | implementiert, getestet inkl. Fehlerfälle | `os/boot.asm` (435 B), `tests/test_boot.py` |
 | Kernel (Unikernel mit User-Mode) + Recovery-Shell | implementiert, getestet | `os/kernel.gen`, `os/proc.gen`, `os/shell.gen` |
-| Prozessverwaltung + Syscall-ABI + Round-Robin-Scheduler | implementiert, getestet (8 PIDs, 7 User-Slots, Quantum 2000 Timer-Ticks, Timer-Präemption, `spawn`/`wait`/`ps`, Slot-Nullung bei Wiederverwendung) | `os/proc.gen`, `ABI_SPECIFICATION.md`, Boot-Tests |
+| Prozessverwaltung + Syscall-ABI + Scheduler | implementiert, getestet (8 PIDs, 7 User-Slots, 3 Prioritäten mit Quantum 1000/2000/4000 Timer-Ticks, Timer-Präemption, Zeitlimits in Quanten (Exit 124), `spawn`/`wait`/`ps`/`prio`/`limit`, Slot-Nullung bei Wiederverwendung, Syscalls 0–18 inkl. Datei-fds, `BRK` und IPC-Mailboxen) | `os/proc.gen`, `ABI_SPECIFICATION.md`, Boot-Tests |
+| IPC, Signale, Zeitlimits | implementiert, getestet (FIFO-Warteschlange mit 4 Nachrichten à 32 Wörtern pro Prozess, `SEND`/`RECV` nicht blockierend, `RECV_WAIT` blockierend; `KILL`/Shell `kill` mit Signalen 1..31, Exit `128+sig`; Shell-Limit in Timer-Quanten, Timeout mit Exit 124) | `os/proc.gen`, `os/shell.gen`, `lib/std.gen`, Boot-Tests |
+| Dateisyscalls + Heap | teilweise implementiert, getestet (`OPEN`/`READ`/`CLOSE`/`WRITE` auf Root-Wortdateien, 4 fds/Prozess, 1 Writer global; Heap `heap_alloc`/`heap_free` mit 8-Byte-Header, First-Fit-Frei-Liste und `SYS_BRK`-Wachstum, genullte Nutzdaten; kein `realloc`, kein Paging) | `os/proc.gen`, `lib/std.gen`, `ABI_SPECIFICATION.md`, Boot-Tests |
 | Speicherisolation | Base-and-Bound-Fenster 256 KiB/Slot, MMIO-Sperre, getrennte Stacks, privilegierte Instruktionen/CSRs, Slot-Nullung bei Wiederverwendung, `SCRATCH` beim Wechsel genullt; keine MMU/Paging | `genesis/cpu.py`, `tests/test_cpu.py`, Boot-Tests |
 | GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 20 FS-Tests |
-| Shell (22 Befehle) + 8 native Apps im User-Modus | implementiert, getestet | `os/shell.gen`, `apps/` |
+| Shell (31 Befehle) + 8 native Apps im User-Modus | implementiert, getestet | `os/shell.gen`, `apps/` |
 | GUI/Framebuffer + Desktop-Demo + 3D-Demo | Demo implementiert, getestet | `lib/gfx.gen`, `apps/desktop.gen`, `apps/shapes.gen` |
 | Debugger, Profiler, Test-Runner, Benchmarks | implementiert, getestet | `genesis/debug.py`, `tools/test_runner.py`, `tools/bench.py` |
-| Threads, IPC, Signale, MMU/Paging, Heap | **nicht implementiert** | Entwürfe in `KERNEL_DESIGN.md`, `ROADMAP.md` |
+| Threads, MLFQ/Fairness, MMU/Paging, Heap-Koaleszenz/`realloc` | **nicht implementiert** | Entwürfe in `KERNEL_DESIGN.md`, `ROADMAP.md` |
 | Netzwerk, Paketverwaltung, IDE, DB, Hardware-Verilog | **nicht implementiert** | Entwürfe in `NETWORK_DESIGN.md`, `ROADMAP.md` |
 | Self-Hosting-Compiler | **nicht implementiert** | erreicht Stage 0/1, nicht Stage 2–5 |
 
 Details, Einschränkungen und offene Punkte stehen in [FINAL_REPORT.md](FINAL_REPORT.md),
 [LIMITATIONS.md](LIMITATIONS.md) und [project_state.json](project_state.json).
+
+## Ideen-Backlog
+
+- `IDEAS_500.md` enthält 500 nummerierte Ideen in 25 Gruppen (Stand 21.12.2026).
+  Davon umgesetzt: 11 Ideen (Shell-Werkzeuge `wc`, `head`, `tail`, `grep` mit `-n`/`-c`,
+  `rm`/`touch` mit mehreren Argumenten, `calc`, `sleep`); die übrigen Punkte sind offen.
 
 ## Projektstruktur
 
@@ -97,7 +109,7 @@ os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen au
 apps/               8 native Anwendungen in Genesis
 spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
 tools/              build.py, mkfs.py, test_runner.py, bench.py
-tests/              176 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+tests/              179 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
 build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
 ```
 

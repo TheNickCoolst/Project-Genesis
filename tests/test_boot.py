@@ -91,10 +91,37 @@ class TestBootIntegration(unittest.TestCase):
             "cat empty.txt a.txt\n"
             "cp missing.txt x.txt\n"
             "cat a.txt c.txt\n"
+            "edit lines.txt\n"
+            "alpha one\n"
+            "beta two\n"
+            "gamma three\n"
+            ".\n"
+            "wc lines.txt missing.txt\n"
+            "head lines.txt 2\n"
+            "head lines.txt 0\n"
+            "head missing.txt\n"
+            "grep beta lines.txt\n"
+            "grep zzz lines.txt\n"
+            "grep\n"
+            "tail lines.txt 2\n"
+            "tail lines.txt 0\n"
+            "tail missing.txt\n"
+            "grep -n beta lines.txt\n"
+            "grep -c two lines.txt\n"
+            "grep -c zzz lines.txt\n"
+            "calc 12 + 5\n"
+            "calc 7 - 9\n"
+            "calc 6 * 7\n"
+            "calc 22 / 7\n"
+            "calc 22 % 7\n"
+            "calc 5 / 0\n"
+            "calc 5 ^ 2\n"
+            "sleep 5\n"
             "help\n"
-            "rm a.txt\n"
-            "rm c.txt\n"
-            "rm empty.txt\n"
+            "rm a.txt c.txt empty.txt\n"
+            "touch t1.txt t2.txt\n"
+            "rm t1.txt t2.txt lines.txt\n"
+            "rm missing.txt\n"
             "fsck\n"
             "exit\n"
         )
@@ -105,13 +132,44 @@ class TestBootIntegration(unittest.TestCase):
         for expected in ("wrote 48 bytes to a.txt", "copied a.txt to b.txt",
                          "moved b.txt to c.txt", "created empty.txt",
                          "cp: source not found", "touch <file>", "cp <src> <dst>",
-                         "mv <src> <dst>", "cat <file>...", "fsck: clean"):
+                         "mv <src> <dst>", "cat <file>...", "fsck: clean",
+                         "lines.txt 31 chars 6 words 3 lines 128 bytes",
+                         "wc: cannot read file",
+                         "head: cannot read file", "grep: no match",
+                         "grep [-n|-c] <text> <file>", "created t1.txt", "created t2.txt",
+                         "tail: cannot read file", "2:beta two",
+                         "calc: division by zero", "calc <a> <op> <b>",
+                         "removed a.txt", "removed c.txt", "removed empty.txt",
+                         "removed t1.txt", "removed t2.txt", "removed lines.txt",
+                         "rm: file not found", "wc <file>...", "head <file> [lines]"):
             self.assertIn(expected, out, msg=f"missing {expected!r}")
+        self.assertIn("head lines.txt 2\nalpha one\nbeta two\ngenesis>", out)
+        zero_sec = out.split("genesis> head lines.txt 0\n", 1)[-1].split("genesis> head missing.txt", 1)[0]
+        self.assertEqual(zero_sec, "")
+        grep_sec = out.split("genesis> grep beta lines.txt\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(grep_sec, "beta two\n")
+        tail_sec = out.split("genesis> tail lines.txt 2\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(tail_sec, "beta two\ngamma three\n")
+        tail0_sec = out.split("genesis> tail lines.txt 0\n", 1)[-1].split("genesis> tail missing.txt", 1)[0]
+        self.assertEqual(tail0_sec, "")
+        grepn_sec = out.split("genesis> grep -n beta lines.txt\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(grepn_sec, "2:beta two\n")
+        grepc_sec = out.split("genesis> grep -c two lines.txt\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(grepc_sec, "1\n")
+        grepc0_sec = out.split("genesis> grep -c zzz lines.txt\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(grepc0_sec, "0\n")
+        calc_sec = out.split("genesis> calc 12 + 5\n", 1)[-1].split("genesis> help", 1)[0]
+        self.assertEqual(calc_sec,
+                         "17\ngenesis> calc 7 - 9\n-2\ngenesis> calc 6 * 7\n42\n"
+                         "genesis> calc 22 / 7\n3\ngenesis> calc 22 % 7\n1\n"
+                         "genesis> calc 5 / 0\ncalc: division by zero\n"
+                         "genesis> calc 5 ^ 2\nusage: calc <a> <op> <b>  (op: + - * / %)\n"
+                         "genesis> sleep 5\n")
         self.assertGreaterEqual(out.count("hello world"), 2)
         fs = extract_fs(bytes(m.disk))
         self.assertEqual(fs.fsck(quiet=True), 0)
         names = {entry["name"] for entry in fs.list_dir()}
-        for gone in ("a.txt", "b.txt", "c.txt", "empty.txt"):
+        for gone in ("a.txt", "b.txt", "c.txt", "empty.txt", "t1.txt", "t2.txt", "lines.txt"):
             self.assertNotIn(gone, names)
 
     def test_guest_delete_directory_with_deleted_entries(self):
@@ -482,6 +540,445 @@ class TestBootIntegration(unittest.TestCase):
         self.assertIn("[program returned 42]", out)
         self.assertIn("slot residual 0 marker 77 scratch 0", out)
         self.assertIn("[program returned 33]", out)
+
+    def test_user_file_syscalls_heap_and_error_codes(self):
+        fileio = compile_guest('''
+        use std;
+        var rbuf: [int; 200];
+        var chunk: [int; 128];
+        fn main() -> int {
+            // Error paths: missing file, bad flags, kernel pointer, closed fd,
+            // bad close, write on read fd, valid close.
+            let mut e1: int = sys_open("missing.txt", OPEN_READ);
+            let mut e2: int = sys_open("out.txt", 2);
+            let mut e3: int = sys_open(as_ptr(0x00010000), OPEN_READ);
+            let mut e4: int = sys_read(3, addr(rbuf), 4);
+            let mut e5: int = sys_close(9);
+            let mut e6: int = sys_open("readme.txt", OPEN_READ);
+            let mut e7: int = sys_write(e6, "x", 1);
+            let mut e8: int = sys_close(e6);
+            puts("errors: ");
+            print_int(e1); putc(32); print_int(e2); putc(32);
+            print_int(e3); putc(32); print_int(e4); putc(32);
+            print_int(e5); putc(32); print_int(e7); putc(32);
+            print_int(e8); println();
+
+            // Multi-block write in two chunks, then read back in 17-word pieces.
+            let mut i: int = 0;
+            while i < 128 {
+                chunk[i] = 65 + (i % 26);
+                i += 1;
+            }
+            let mut fd: int = sys_open("big.txt", OPEN_WRITE);
+            let mut e9: int = sys_open("other.txt", OPEN_WRITE);
+            let mut n1: int = sys_write(fd, addr(chunk), 128);
+            let mut n2: int = sys_write(fd, addr(chunk), 20);
+            let mut e10: int = sys_read(fd, addr(rbuf), 4);
+            let mut c0: int = sys_close(fd);
+            puts("write: ");
+            print_int(fd); putc(32); print_int(e9); putc(32);
+            print_int(n1); putc(32); print_int(n2); putc(32);
+            print_int(e10); putc(32); print_int(c0); println();
+
+            let mut fd2: int = sys_open("big.txt", OPEN_READ);
+            let mut ok: bool = true;
+            let mut idx: int = 0;
+            let mut r: int = sys_read(fd2, addr(rbuf), 17);
+            while r > 0 {
+                let mut j: int = 0;
+                while j < r {
+                    if rbuf[j] != 65 + (((idx + j) % 128) % 26) {
+                        ok = false;
+                    }
+                    j += 1;
+                }
+                idx += r;
+                r = sys_read(fd2, addr(rbuf), 17);
+            }
+            puts("read: ");
+            print_int(idx); putc(32); print_bool(ok); putc(32);
+            print_int(r); putc(32); print_int(sys_close(fd2)); println();
+
+            // Leaving a write fd open: exit must close and commit it.
+            let mut fd3: int = sys_open("auto.txt", OPEN_WRITE);
+            let mut aw: int = sys_write(fd3, "auto", 4);
+            puts("auto: "); print_int(fd3); putc(32); print_int(aw); println();
+
+            // Heap: brk-backed bump allocator, zeroed and 8-byte aligned.
+            let mut base: int = heap_init();
+            let mut p1: ptr = heap_alloc(16);
+            let mut p2: ptr = heap_alloc(32);
+            let mut q1: int = raw(p1);
+            let mut q2: int = raw(p2);
+            let mut zero_ok: bool = read32(q1) == 0 && read32(q2 + 28) == 0;
+            let mut aligned_ok: bool = (q1 & 7) == 0 && (q2 & 7) == 0;
+            write32(q1, 0x11223344);
+            write32(q2 + 28, 0x55667788);
+            puts("heap: ");
+            print_int(base & 15); putc(32); print_int(q1 - base); putc(32);
+            print_int(q2 - q1); putc(32); print_bool(aligned_ok); putc(32);
+            print_bool(zero_ok); putc(32); print_hex(read32(q1)); putc(32);
+            print_hex(read32(q2 + 28)); println();
+
+            // Oversized allocation and invalid brk requests fail cleanly.
+            let mut big: ptr = heap_alloc(300000);
+            let mut b1: int = sys_brk(base - 16);
+            let mut b2: int = sys_brk(base + 3);
+            let mut b3: int = sys_brk(0x0033FFF0);
+            puts("brk: ");
+            print_int(raw(big)); putc(32); print_int(b1); putc(32);
+            print_int(b2); putc(32); print_int(b3); println();
+
+            // Shrinking and growing again rewrites the region with zeros.
+            let mut cur_end: int = sys_brk(0);
+            let mut back: int = sys_brk(base);
+            let mut regrow: int = sys_brk(cur_end);
+            puts("regrow: ");
+            print_bool(back == base); putc(32); print_bool(regrow == cur_end);
+            putc(32); print_int(read32(base)); println();
+            return 0;
+        }
+        ''')
+        second = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut fd: int = sys_open("auto.txt", OPEN_WRITE);
+            let mut w: int = sys_write(fd, "ok\\n", 3);
+            let mut c: int = sys_close(fd);
+            puts("second: ");
+            print_int(fd); putc(32); print_int(w); putc(32); print_int(c); println();
+            return 0;
+        }
+        ''')
+        disk = disk_with_apps({"fileio.gx": fileio, "second.gx": second})
+        script = "run fileio.gx\nrun second.gx\ncat auto.txt\nfsck\nexit\n"
+        m = boot(script, disk=disk, max_steps=30_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1500:])
+        self.assertEqual(m.exit_code, 0, msg=out[-1500:])
+        self.assertEqual(out.count("KERNEL PANIC"), 0)
+        self.assertEqual(out.count("program faulted"), 0, msg=out[-1500:])
+        self.assertIn("errors: -4 -6 -2 -3 -3 -9 0", out)
+        self.assertIn("write: 3 -10 128 20 -9 0", out)
+        self.assertIn("read: 148 true 0 0", out)
+        self.assertIn("auto: 3 4", out)
+        self.assertIn("heap: 0 8 24 true true 0x11223344 0x55667788", out)
+        self.assertIn("brk: 0 -1 -1 -1", out)
+        self.assertIn("regrow: true true 0", out)
+        # Second process opens and writes its own file after the first exited.
+        self.assertIn("second: 3 3 0", out)
+        self.assertIn("[program returned 0]", out)
+        tail = out[out.find("genesis> cat auto.txt"):]
+        self.assertIn("genesis> cat auto.txt\nok\n", tail)
+        self.assertIn("fsck: clean", tail)
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {e["name"] for e in fs.list_dir()}
+        for created in ("big.txt", "auto.txt"):
+            self.assertIn(created, names)
+        self.assertNotIn("out.txt", names)
+        self.assertNotIn("other.txt", names)
+        big_data = fs.read_file("big.txt")
+        self.assertEqual(len(big_data), 148 * 4)
+        words = struct.unpack(f"<{148}I", big_data)
+        self.assertEqual(words, tuple(65 + ((i % 128) % 26) for i in range(148)))
+        auto_words = struct.unpack("<3I", fs.read_file("auto.txt"))
+        self.assertEqual(auto_words, tuple(b"ok\n"))
+
+    def test_scheduler_priorities_time_limits_and_mailbox_ipc(self):
+        def tag_app(ch: int, ret: int) -> bytes:
+            return compile_guest(f'''
+            use std;
+            fn main() -> int {{
+                let mut i: int = 0;
+                while i < 4 {{
+                    putc({ch});
+                    sys_yield();
+                    i += 1;
+                }}
+                return {ret};
+            }}
+            ''')
+        prio_app = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut bad: int = sys_setprio(5);
+            let mut def: int = sys_getprio();
+            let mut set: int = sys_setprio(PRIO_HIGH);
+            let mut now: int = sys_getprio();
+            let mut bad2: int = sys_setprio(0 - 1);
+            puts("prio: "); print_int(bad); putc(32); print_int(def); putc(32);
+            print_int(set); putc(32); print_int(now); putc(32); print_int(bad2); println();
+            return 0;
+        }
+        ''')
+        spin_app = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut i: int = 0;
+            while true {
+                i += 1;
+            }
+            return 0;
+        }
+        ''')
+        quick_app = compile_guest('''
+        use std;
+        fn main() -> int {
+            sys_yield();
+            return 7;
+        }
+        ''')
+        receiver = compile_guest('''
+        use std;
+        var buf: [int; 8];
+        fn main() -> int {
+            let mut small: int = 0;
+            while true {
+                small = sys_recv(addr(buf), 2);
+                if small != 0 {
+                    break;
+                }
+                sys_yield();
+            }
+            puts("small "); print_int(small); println();
+            let mut n: int = sys_recv(addr(buf), 8);
+            puts("recv "); print_int(n); putc(32);
+            let mut i: int = 0;
+            while i < n {
+                putc(buf[i]);
+                i += 1;
+            }
+            println();
+            let mut more: int = 0;
+            let mut ok: bool = true;
+            while true {
+                let mut r: int = sys_recv(addr(buf), 8);
+                if r <= 0 {
+                    break;
+                }
+                more += 1;
+                if r != 4 || buf[0] != 112 || buf[3] != 103 {
+                    ok = false;
+                }
+            }
+            puts("drain "); print_int(more); putc(32); print_bool(ok); println();
+            let mut empty: int = sys_recv(addr(buf), 8);
+            puts("empty "); print_int(empty); println();
+            let mut badp: int = sys_recv(as_ptr(0x00010000), 8);
+            puts("badp "); print_int(badp); println();
+            return n;
+        }
+        ''')
+        sender = compile_guest('''
+        use std;
+        var msg: [int; 4] = [112, 105, 110, 103];
+        fn main() -> int {
+            let mut e0: int = sys_send(1, as_ptr(0x00010000), 1);
+            let mut e1: int = sys_send(99, addr(msg), 4);
+            let mut e2: int = sys_send(1, addr(msg), 33);
+            let mut e3: int = sys_send(1, addr(msg), 4);
+            let mut e4: int = sys_send(1, addr(msg), 4);
+            let mut e5: int = sys_send(1, addr(msg), 4);
+            let mut e6: int = sys_send(1, addr(msg), 4);
+            let mut e7: int = sys_send(1, addr(msg), 4);
+            puts("send "); print_int(e0); putc(32); print_int(e1); putc(32);
+            print_int(e2); putc(32); print_int(e3); putc(32); print_int(e4); putc(32);
+            print_int(e5); putc(32); print_int(e6); putc(32); print_int(e7); println();
+            return 0;
+        }
+        ''')
+
+        # Priorities: low-priority A is spawned first, but high-priority B (default)
+        # runs first. SYS_SETPRIO/GETPRIO validation in a separate run.
+        disk_a = disk_with_apps({"low.gx": tag_app(65, 11), "high.gx": tag_app(66, 22),
+                                 "prio.gx": prio_app})
+        script = ("run prio.gx\nspawn low.gx\nprio 1 2\nspawn high.gx\nps\nwait\nps\n"
+                  "prio 99 0\nprio 1 5\nprio\nprio 1\nexit\n")
+        m = boot(script, disk=disk_a, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1500:])
+        self.assertEqual(m.exit_code, 0, msg=out[-1500:])
+        self.assertEqual(out.count("KERNEL PANIC"), 0)
+        self.assertIn("prio: -1 1 0 0 -1", out)
+        self.assertIn("pid 1 priority 2", out)
+        self.assertIn("prio: invalid pid or level", out)
+        self.assertEqual(out.count("usage: prio <pid> <0..2>"), 2)
+        ps_before = out[out.find("genesis> ps\n", out.find("spawn high.gx")):out.find("genesis> wait\n")]
+        self.assertRegex(ps_before, r"1\s+ready\s+0x[0-9A-Fa-f]+\s+0\s+\d+\s+2\s+0")
+        self.assertRegex(ps_before, r"2\s+ready\s+0x[0-9A-Fa-f]+\s+0\s+\d+\s+1\s+0")
+        wait_start = out.find("genesis> wait\n", out.find("spawn high.gx")) + len("genesis> wait\n")
+        wait_out = out[wait_start:out.find("genesis> ps\n", wait_start)]
+        letters = "".join(ch for ch in wait_out if ch in "AB")
+        self.assertEqual(letters, "BBBBAAAA", msg=wait_out[:400])
+        self.assertIn("[program returned 11]", wait_out)
+        self.assertIn("[program returned 22]", wait_out)
+
+        # Time limit: spin.gx is killed after its first quantum; quick.gx within limit.
+        disk_b = disk_with_apps({"spin.gx": spin_app, "quick.gx": quick_app})
+        script_b = ("spawn spin.gx\nlimit 1 1\nlimit 99 1\nlimit 1\nps\nwait\nps\n"
+                    "spawn quick.gx\nlimit 2 5\nwait\nsysinfo\nexit\n")
+        m2 = boot(script_b, disk=disk_b, max_steps=20_000_000)
+        out2 = m2.output_text()
+        self.assertIsNone(m2.fault, msg=out2[-1500:])
+        self.assertEqual(m2.exit_code, 0, msg=out2[-1500:])
+        self.assertIn("pid 1 time limit 1 quanta", out2)
+        self.assertIn("limit: invalid pid or quantum count", out2)
+        self.assertIn("usage: limit <pid> <quanta>", out2)
+        ps_limit = out2[out2.find("genesis> ps\n", out2.find("spawn spin.gx")):out2.find("genesis> wait\n", out2.find("spawn spin.gx"))]
+        self.assertRegex(ps_limit, r"1\s+ready\s+0x[0-9A-Fa-f]+\s+0\s+\d+\s+1\s+1")
+        self.assertIn("[program timed out after 1 quanta]", out2)
+        self.assertIn("[program returned 7]", out2)
+        sysinfo = out2[out2.find("genesis> sysinfo\n"):]
+        self.assertIn("priorities: 0 high (1000), 1 normal (2000), 2 low (4000) ticks", sysinfo)
+        self.assertIn("ipc: 4 queued messages x 32 words per process (SEND/RECV non-blocking, RECV_WAIT blocking)", sysinfo)
+        self.assertIn("user processes: 0 (slots: 7, 256 KiB each)", sysinfo)
+
+        # IPC: mailbox sender -> receiver with error codes and empty read.
+        disk_c = disk_with_apps({"receiver.gx": receiver, "sender.gx": sender})
+        # Receiver runs at low priority so the sender finishes its print first.
+        m3 = boot("spawn receiver.gx\nprio 1 2\nspawn sender.gx\nwait\nexit\n",
+                  disk=disk_c, max_steps=20_000_000)
+        out3 = m3.output_text()
+        self.assertIsNone(m3.fault, msg=out3[-1500:])
+        self.assertEqual(m3.exit_code, 0, msg=out3[-1500:])
+        self.assertIn("send -2 -11 -13 4 4 4 4 -12", out3)
+        self.assertIn("small -13\nrecv 4 ping\ndrain 3 true\nempty 0\nbadp -2\n", out3)
+        self.assertIn("[program returned 4]", out3)
+        self.assertIn("[program returned 0]", out3)
+
+    def test_signals_blocking_ipc_and_heap_free(self):
+        spin = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut i: int = 0;
+            while true {
+                i += 1;
+            }
+            return 0;
+        }
+        ''')
+        killer = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut badp: int = sys_kill(99, SIG_TERM);
+            let mut bads: int = sys_kill(1, 0);
+            let mut bads2: int = sys_kill(1, 32);
+            let mut ok: int = sys_kill(1, SIG_KILL);
+            let mut again: int = sys_kill(1, SIG_KILL);
+            puts("kill: "); print_int(badp); putc(32); print_int(bads); putc(32);
+            print_int(bads2); putc(32); print_int(ok); putc(32); print_int(again); println();
+            return 0;
+        }
+        ''')
+        disk_a = disk_with_apps({"spin.gx": spin, "killer.gx": killer})
+        script_a = ("spawn spin.gx\nkill 1\nwait\nkill 99\nkill 1 0\nkill 1 32\nkill\n"
+                    "spawn spin.gx\nspawn killer.gx\nwait\nps\nexit\n")
+        m = boot(script_a, disk=disk_a, max_steps=25_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1500:])
+        self.assertEqual(m.exit_code, 0, msg=out[-1500:])
+        self.assertEqual(out.count("KERNEL PANIC"), 0)
+        self.assertIn("sent signal 15 to pid 1", out)
+        self.assertIn("[program killed by signal 15]", out)
+        self.assertEqual(out.count("kill: invalid pid or signal (1..31)"), 3)
+        self.assertIn("usage: kill <pid> [signal]", out)
+        self.assertIn("kill: -11 -14 -14 0 -11", out)
+        self.assertIn("[program killed by signal 9]", out)
+        self.assertIn("[program returned 0]", out)
+        ps_end = out[out.find("genesis> ps\n", out.find("kill: -11")):out.find("genesis> exit\n")]
+        self.assertNotIn("ready", ps_end)
+        self.assertNotIn("exited", ps_end)
+        self.assertIn("0   kernel", ps_end)
+
+        # Blocking receive: waiter blocks in RECV_WAIT until the sender wakes it.
+        waiter = compile_guest('''
+        use std;
+        var buf: [int; 8];
+        fn main() -> int {
+            let mut r: int = sys_recv_wait(addr(buf), 8);
+            puts("waited "); print_int(r); putc(32);
+            let mut i: int = 0;
+            while i < r {
+                putc(buf[i]);
+                i += 1;
+            }
+            println();
+            let mut r2: int = sys_recv(addr(buf), 8);
+            puts("after "); print_int(r2); println();
+            return r;
+        }
+        ''')
+        sender_w = compile_guest('''
+        use std;
+        var msg: [int; 4] = [119, 97, 107, 101];
+        fn main() -> int {
+            let mut i: int = 0;
+            while i < 5 {
+                sys_yield();
+                i += 1;
+            }
+            let mut s: int = sys_send(1, addr(msg), 4);
+            puts("sent "); print_int(s); println();
+            return 0;
+        }
+        ''')
+        disk_b = disk_with_apps({"waiter.gx": waiter, "sender.gx": sender_w})
+        # Sender runs at low priority, waiter at normal: the waiter blocks first.
+        script_b = "spawn waiter.gx\nspawn sender.gx\nprio 2 2\nwait\nps\nexit\n"
+        m2 = boot(script_b, disk=disk_b, max_steps=20_000_000)
+        out2 = m2.output_text()
+        self.assertIsNone(m2.fault, msg=out2[-1500:])
+        self.assertEqual(m2.exit_code, 0, msg=out2[-1500:])
+        self.assertIn("sent 4", out2)
+        self.assertIn("waited 4 wake", out2)
+        self.assertIn("after 0", out2)
+        self.assertIn("[program returned 4]", out2)
+        self.assertIn("[program returned 0]", out2)
+        self.assertLess(out2.find("sent 4"), out2.find("waited 4 wake"))
+
+        # Heap free-list: freed blocks are reused first-fit and zeroed again,
+        # double free is ignored, large blocks still bump-grow.
+        heapfree = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut base: int = heap_init();
+            let mut a: ptr = heap_alloc(16);
+            let mut b: ptr = heap_alloc(32);
+            let mut c: ptr = heap_alloc(16);
+            let mut ra: int = raw(a);
+            let mut rb: int = raw(b);
+            let mut rc: int = raw(c);
+            let mut layout_ok: bool = (rb - ra == 24) && (rc - rb == 40);
+            write32(ra, 0xAA);
+            write32(rb, 0xBB);
+            write32(rc, 0xCC);
+            heap_free(a);
+            let mut a2: ptr = heap_alloc(16);
+            let mut ok_a: bool = raw(a2) == ra && read32(ra) == 0;
+            heap_free(b);
+            heap_free(c);
+            heap_free(c);
+            let mut b2: ptr = heap_alloc(32);
+            let mut ok_b: bool = raw(b2) == rb && read32(rb) == 0;
+            let mut c2: ptr = heap_alloc(16);
+            let mut ok_c: bool = raw(c2) == rc && read32(rc) == 0;
+            let mut d: ptr = heap_alloc(64);
+            let mut ok_d: bool = raw(d) != 0 && (raw(d) & 7) == 0 && read32(raw(d)) == 0;
+            heap_free(d);
+            heap_free(as_ptr(0));
+            puts("heapfree: "); print_bool(layout_ok); putc(32); print_bool(ok_a); putc(32);
+            print_bool(ok_b); putc(32); print_bool(ok_c); putc(32); print_bool(ok_d); println();
+            return 0;
+        }
+        ''')
+        disk_c = disk_with_apps({"heapfree.gx": heapfree})
+        m3 = boot("run heapfree.gx\nexit\n", disk=disk_c, max_steps=20_000_000)
+        out3 = m3.output_text()
+        self.assertIsNone(m3.fault, msg=out3[-1500:])
+        self.assertEqual(m3.exit_code, 0, msg=out3[-1500:])
+        self.assertIn("heapfree: true true true true true", out3)
+        self.assertIn("[program returned 0]", out3)
 
     @unittest.skipIf(FAST, "GUI framebuffer rendering is skipped in --fast mode")
     def test_desktop_gui_renders_native_framebuffer(self):

@@ -66,8 +66,10 @@
 | Trap-Stack | `0x000E0000` | `KSP`, Kernel-Handler |
 | User-Slots | `0x00100000` + `(PID-1)*0x40000` | 7 Slots à 256 KiB physisch |
 | User-Fenster | virtuell `0x00300000`–`0x0033FFFF` | pro Prozess auf Slot abgebildet |
+| User-Heap | ab 16-Byte-Grenze nach dem geladenen Image bis `0x00330000` | `SYS_BRK`, `heap_alloc` (genullt, 8-Byte-aligned) |
 | User-Trampolin | `0x00330000` (virtuell) | `movi a7,1; syscall 0` |
 | User-Stack | `0x0033FFF0` (virtuell) | wächst nach unten |
+| File-Write-Puffer (Kernel) | `0x00080000` | 192.000 B, wiederverwendeter Loader-Staging-Puffer während User-Ausführung; nur ein Writer gleichzeitig |
 | MMIO | `0x10000000` | Konsole, Timer, RNG, Block, GFX (nur Kernel-Modus) |
 | Framebuffer | `0x20000000` | 320×200×32 Bit, im User-Modus beschreibbar |
 
@@ -98,21 +100,97 @@ erhöht. Die Sprache stellt dafür das Builtin `syscall(num, a0, a1, a2, a3)` be
 | 6 | `GETPID` | – | PID des aufrufenden Prozesses |
 | 7 | `GFX_FLUSH` | – | 0; veröffentlicht den Framebuffer als Frame |
 | 8 | `GFX_INFO` | – | `(Höhe << 16) | Breite` = `0x00C80140` |
-| 9 | `WRITE` | `a0`=fd, `a1`=User-Pointer (virtuell), `a2`=Wortzahl | Anzahl Wörter oder Fehlercode |
+| 9 | `WRITE` | `a0`=fd, `a1`=User-Pointer (virtuell), `a2`=Wortzahl | Anzahl Wörter oder Fehlercode; `fd=1` Konsole, `fd=3..6` Datei (nur Write-fd) |
 | 10 | `TIMER_HI` | – | oberes 32-Bit des Timer-Zählers |
+| 11 | `OPEN` | `a0`=Pfad-Pointer (User-Wortstring, NUL-terminiert, ≤ 30 Zeichen), `a1`=Flags | fd `3..6` oder Fehlercode; `0`=nur Lesen, `1`=Erstellen/Truncate+Schreiben |
+| 12 | `READ` | `a0`=fd, `a1`=User-Pointer, `a2`=Wortzahl | gelesene Wörter (0 = EOF) oder Fehlercode; nur Read-fd |
+| 13 | `CLOSE` | `a0`=fd | 0 oder Fehlercode; bei Write-fd wird der Puffer nach GFS1 geschrieben |
+| 14 | `BRK` | `a0`=neues Heap-Ende (0 = abfragen) | aktuelles/neues Heap-Ende oder `-1`; Anwachsen nullt den neuen Bereich |
+| 15 | `SETPRIO` | `a0`=Priorität 0/1/2 (hoch/normal/niedrig) | 0 oder `-1` (ungültige Stufe); setzt die eigene Priorität |
+| 16 | `GETPRIO` | – | eigene Priorität (0, 1 oder 2) |
+| 17 | `SEND` | `a0`=Ziel-PID, `a1`=User-Pointer, `a2`=Wortzahl (0..32) | kopierte Wörter oder Fehlercode; nicht blockierend, FIFO-Warteschlange (4 Nachrichten pro Prozess) |
+| 18 | `RECV` | `a0`=User-Pointer, `a1`=Puffergröße in Wörtern | Wortzahl, `0` = keine Nachricht, oder Fehlercode; holt die älteste Nachricht |
+| 19 | `KILL` | `a0`=Ziel-PID (1..7), `a1`=Signal (1..31) | `0` oder Fehlercode; Standardaktion beendet den Zielprozess mit Exit `128 + Signal` |
+| 20 | `RECV_WAIT` | `a0`=User-Pointer, `a1`=Puffergröße in Wörtern | wie `RECV`, blockiert aber bei leerer Warteschlange, bis eine Nachricht kommt |
+
+**Dateideskriptoren:** Jeder User-Prozess hat 4 Datei-fd (`3..6`, Basis `FILE_FD_BASE=3`).
+`OPEN` mit Flags `0` löst einen root-relativen Pfad auf (auch Unterverzeichnisse) und
+liefert einen Read-fd. `OPEN` mit Flags `1` erstellt oder trunkiert eine Root-Datei
+(1..23 Zeichen, kein `/`) und liefert einen Write-fd; es gibt global nur einen
+Write-fd gleichzeitig (`-10` sonst). `WRITE` hängt Wörter an den Kernel-Puffer
+(`0x80000`, max. 192.000 B) an, `CLOSE` (oder Prozess-Exit/Fault) schreibt den
+Puffer zusammenhängend in die Datei und aktualisiert den Inode. Dateidaten sind
+32-Bit-Wortzeichen wie bei `fs_load_inode`/`fs_write_text`. Der Kernel-Readdatenpfad
+liest sektorweise in `secbuf` und kopiert nur in das geprüfte User-Fenster.
+
+**Heap:** Beim Laden beginnt das Heap-Ende an der ersten 16-Byte-Grenze nach dem
+Image (`USER_VBASE + align16(payload)`); Obergrenze ist das User-Trampolin
+`0x00330000`. `BRK(addr)` akzeptiert nur `heap_start <= addr <= 0x00330000` und
+`addr & 3 == 0`. `std.gen` stellt `heap_init()`, `heap_alloc(bytes)`, `heap_free(ptr)`
+und `sys_open/sys_read/sys_close/sys_brk` bereit. Jeder Block hat 8 Byte Header
+(`[next_free, size|1]`, Bit 0 = frei); `heap_alloc` sucht zuerst first-fit in der
+Frei-Liste und wächst sonst per `SYS_BRK`; Nutzdaten sind 8-Byte-aligned und werden
+bei jeder Zuteilung genullt (auch bei Wiederbenutzung). `heap_free` legt den Block an
+den Listenkopf (doppelter Free wird über das Frei-Bit ignoriert); keine Koaleszenz,
+keine Größenprüfung bei `heap_free`, kein `realloc`.
 
 **Fehlercodes:** unbekannte Syscall-Nummer → `-1`; ungültiger User-Pointer → `-2`
-(misaligned, unterhalb `0x00300000`, oberhalb `0x0033FFFF`, Überlauf oder Wortzahl
-< 0 / > 16384); ungültiger fd → `-3` (nur `fd=1` Konsole wird unterstützt).
+(misaligned, unterhalb `0x00300000`, oberhalb `0x0033FFFF`, Überlauf, unlesbarer/
+zu langer Pfad oder Wortzahl < 0 / > 16384); ungültiger/geschlossener fd → `-3`;
+Datei nicht gefunden → `-4`; alle 4 fd belegt → `-5`; ungültige Flags → `-6`;
+Datei zu groß / kein Platz / I/O-/Erstellfehler (z. B. Disk voll, Root voll,
+Name ungültig, Schreibpuffer voll) → `-7`; Ziel ist ein Verzeichnis → `-8`;
+falscher fd-Modus (Read auf Write-fd bzw. Write auf Read-fd) → `-9`; Write-Puffer
+von einem anderen Prozess belegt → `-10`; ungültige/inaktive IPC-Ziel-PID → `-11`;
+Warteschlange des Ziels voll (4 Nachrichten) → `-12`; Nachricht > 32 Wörter oder
+Puffer kleiner als die Nachricht → `-13` (Nachricht bleibt erhalten); ungültiges
+Signal (nicht 1..31) → `-14`; ungültiger `BRK`-Bereich → `-1`.
 `WRITE` kopiert wortweise aus dem geprüften User-Fenster auf die Konsole; ungültige
 Pointer werden nie gelesen. Ein unbekannter Syscall beendet den Prozess nicht.
 
 **Reschedule:** `YIELD`, `EXIT` und Faults/Timer-IRQs lösen einen Kontextwechsel aus;
 alle anderen Syscalls kehren ohne Wechsel zurück und lassen `TIMECMP` unverändert.
 Die Kernel-Shell (PID 0) nutzt `SYS_YIELD` über `sched_yield_kernel()`, während sie
-auf Kinder wartet; User-Prozesse werden vom Timer nach 2000 Timer-Ticks präemptiert
+auf Kinder wartet; User-Prozesse werden vom Timer nach ihrem Quantum präemptiert
 (`TIMECMP = ticks() + quantum`; im deterministischen Modus Zyklen, sonst
 Host-Mikrosekunden).
+
+**Prioritäten:** Drei Stufen: `0` hoch (Quantum 1000 Timer-Ticks), `1` normal
+(2000, Standard), `2` niedrig (4000). Der Scheduler wählt immer einen `READY`-Prozess
+mit der kleinsten Stufennummer; innerhalb derselben Stufe gilt Round-Robin ab
+`current+1`. `SETPRIO` setzt die eigene Priorität, `GETPRIO` liest sie; die Shell
+kann per `prio <pid> <0..2>` die Priorität eines aktiven Prozesses setzen. Die
+Priorität wirkt beim nächsten Scheduling-Entscheid und bestimmt dann auch das
+Quantum des Prozesses.
+
+**Zeitlimits:** Die Shell kann per `limit <pid> <n>` höchstens `n` Timer-Quanten
+setzen (`0` = unbegrenzt, Standard). Bei jedem Timer-IRQ vor Ablauf wird der
+Quantum-Zähler erhöht; erreicht er `n`, beendet der Kernel den Prozess mit Exit-Code
+`124` und setzt das Timeout-Flag (Shell meldet `[program timed out after N quanta]`).
+Freiwilliges `SYS_YIELD` verbraucht kein Quantum; ein normaler Exit setzt das
+Timeout-Flag zurück. `limit`/`prio` wirken auf aktive User-Prozesse (PID 1..7).
+
+**IPC (Warteschlangen):** Jeder Prozess hat eine FIFO-Warteschlange für bis zu 4
+Nachrichten mit je 0..32 Wörtern (1024 Wörter Puffer im Kernel). `SEND` hängt 0..32
+Wörter aus dem geprüften User-Fenster an (`-11` ungültige/inaktive Ziel-PID, `-12`
+voll, `-13` > 32 Wörter, `-2` Pointer) und weckt ein Ziel, das in `RECV_WAIT` blockiert.
+`RECV` holt die älteste Nachricht (nicht blockierend): `0` = leer, `-13` wenn der
+Puffer zu klein ist (Nachricht bleibt in der Warteschlange), sonst Wortzahl. `RECV_WAIT`
+ist wie `RECV`, blockiert aber bei leerer Warteschlange (Zustand `WAITING`,
+`proc_wait_for = -1`); der gespeicherte PC bleibt auf der Syscall-Instruktion, sodass
+der Aufruf nach dem Wecken mit denselben Argumenten erneut ausgeführt wird.
+Urheber-PIDs werden nicht gespeichert. Beim Reap/Init/Start werden Warteschlange und
+Flags zurückgesetzt. `std.gen` stellt `sys_setprio`, `sys_getprio`, `sys_send`,
+`sys_recv`, `sys_recv_wait`, `sys_kill` bereit.
+
+**Signale:** `KILL(pid, sig)` und Shell `kill <pid> [sig]` (Standard 15 = SIGTERM;
+`std.gen`: `SIG_INT=2`, `SIG_KILL=9`, `SIG_TERM=15`) akzeptieren Signale 1..31. Die
+Standardaktion beendet den Zielprozess sofort: offene Write-fds werden committet,
+Exit-Code `(128 + sig) & 255`, Flag `proc_signal[pid] = sig`; die Shell meldet
+`[program killed by signal N]`. Jeder User-Prozess darf jedes andere aktive
+User-Ziel (`1..7`) signalisieren (keine Rechteprüfung). Ein Signal an eine
+inaktive/unbekannte PID oder an PID 0/Shell liefert `-11`, ungültige Signale `-14`.
+Signale werden nicht aufgeschoben und haben keine Handler.
 
 **Fault-Exit:** Ungültige User-Zugriffe/Instruktionen/CSRs oder ein User-`halt`/`exit`
 führen über den Trap-Handler zu Exit-Code `128 + cause` (Status `EXITED`, Fault-Ursache

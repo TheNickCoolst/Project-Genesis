@@ -7,14 +7,13 @@ nichts wurde gepusht.
 ## Letzte funktionierende Version
 
 - Build: `build/genesis.img`, 1.310.720 Byte, SHA256
-  `422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e` (`opt_level 1`).
-- Kernel: 123.232 Byte (Code 74.684, Daten 48.512), Entry `0x00010000`.
+  `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d` (`opt_level 1`).
+- Kernel: 161.984 Byte (Code 105.480, Daten 56.464), Entry `0x00010000`.
 - Bootloader: 435 Byte (Limit 512). Apps: 8 (Inodes 6–13), Root: 12 Dateien, GFS1 fsck clean.
-- Tests: **176/176 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
-  323,439 s im vollständigen Lauf inkl. Auto-Rebuild (`build/test_results.json`,
-  20.12.2026, Summe der Einzeltests 323,433 s; Host-Last/Timerprüfung/Slot-Scan schwanken).
-- Fast-Lauf: **174 bestanden, 2 übersprungen** (GUI/3D), 163,132 s
-  (`build/test_results_fast.json`, 20.12.2026).
+- Tests: **179/179 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
+  217,322 s im vollständigen Lauf (`build/test_results.json`, 20.12.2026T23:26:04Z).
+- Fast-Lauf: **177 bestanden, 2 übersprungen** (GUI/3D), 143,809 s
+  (`build/test_results_fast.json`, 20.12.2026T23:21:34Z).
 - Benchmarks: `build/benchmarks.json` (Vollsuite, Messstand 18.12.2026: CPU 0,514
   Mio. Inst./s, Boot 1,383 s, Desktop 24,57 s/Frame, Shapes 47,49 s/6 Frames,
   GFS-Host-Write 484 MiB/s); IR-Vorher/Nachher in `build/ir_before.json`/
@@ -86,21 +85,92 @@ nichts wurde gepusht.
   Auto-Rebuild), Benchmark-Suite (`--ir-only`, `--ir-backend`, `--ir-opt {2,3}`).
 - CLI (9 Tests; 14 Unterbefehle), Datei-/Format-/Compile-/Link-/Fsck-Fehler ohne
   Traceback.
-- **Tests gesamt 176:** ISA 18, CPU 46, Toolchain 20, Sprache 40, FS 20, Debugger 4,
+- **Tests gesamt 179:** ISA 18, CPU 46, Toolchain 20, Sprache 40, FS 20, Debugger 4,
   Boot 17 (neu: Isolation/Fault-Recovery/Syscall-ABI, Round-Robin-Timer-Präemption
   inkl. `sysinfo`-Faults, Yield/`wait PID`/Reap, 7-Slot-Grenze, Slot-Wiederverwendung
   mit Nullung und `SCRATCH=0`), CLI 9, Runner 2.
 - 30 Pflichtdokumente + Benutzer-/Entwicklerhandbuch + Projektzustand +
   `WORK_ITEMS_100.md` (100/100 Punkte erledigt); Doku am 20.12.2026 auf User-Mode/
-  Scheduler/Review-Härtung/176 Tests synchronisiert.
+  Scheduler/Review-Härtung/176 Tests synchronisiert; 20.12.2026 zweite Runde mit
+  Dateisyscalls/`brk`/Bump-Heap (177 Tests), dritte Runde mit Prioritäten/Zeitlimits/
+  IPC + Scheduler-Benchmark (178 Tests) und vierte Runde mit Signalen/IPC-Warteschlangen/
+  Heap-`free` (179 Tests) nachgezogen; Benchmarks zuletzt 20.12.2026T22:58:03Z auf
+  Build `5680e12b…` gemessen, nach der vierten Runde nicht neu gemessen.
+
+## Neu (20.12.2026, zweite Runde): Dateisyscalls + `brk`/Heap
+
+- **Syscalls 11–14:** `OPEN(path, flags)`, `READ(fd, ptr, words)`, `CLOSE(fd)`,
+  `BRK(addr)`; `WRITE(fd, ptr, words)` unterstützt jetzt zusätzlich Datei-fds.
+  Jeder User-Prozess hat 4 Datei-fds (`3..6`); max. ein Write-fd global
+  (Kernel-Puffer `0x80000`, 192.000 B, wiederverwendeter Loader-Staging-Bereich).
+  Write-fd wird bei `CLOSE`, normalem Exit und Fault geschlossen/committet;
+  Datei-Commit schreibt den Puffer zusammenhängend in GFS1 (Truncate beim Öffnen).
+- **Fehlercodes:** `-1` unbekannt/BRK, `-2` Pointer/Pfad, `-3` fd, `-4` nicht gefunden,
+  `-5` keine fd frei, `-6` Flags, `-7` Platz/I/O/Erstellen, `-8` Verzeichnis,
+  `-9` falscher Modus, `-10` Write-Puffer belegt.
+- **Heap:** `SYS_BRK` zwischen Image-Ende (16-Byte-aligned) und User-Trampolin
+  `0x00330000`; Anwachsen nullt neue Bytes; `std.gen` mit `heap_init`, `heap_alloc`
+  (Bump-Allokator, 8-Byte-aligned, kein `free`), `sys_open/read/close/brk`.
+- **Tests:** neuer Boot-Test `test_user_file_syscalls_heap_and_error_codes`
+  (Fehlerpfade, 148-Wort-Datei über 2 Blöcke in 17-Wort-Stücken gelesen,
+  Auto-Commit beim Exit, zweiter Prozess nach Write-Owner-Reset, Heap-Ausrichtung/
+  Nullung/Grenzen/Regrow, GFS-`fsck` clean, Host-Prüfung der Dateibytes).
+
+## Neu (20.12.2026, dritte Runde): Prioritäten, Zeitlimits, IPC, Scheduler-Benchmark
+
+- **Prioritäten:** 3 Stufen (0 hoch / 1 normal / 2 niedrig), Quantum 1000/2000/4000
+  Timer-Ticks; Scheduler wählt die höchste Priorität, Round-Robin innerhalb der
+  Stufe; Syscalls 15 `SETPRIO`, 16 `GETPRIO`; Shell `prio <pid> <0..2>`.
+- **Zeitlimits:** Shell `limit <pid> <n>` = höchstens n Timer-Quanten (0 = aus);
+  danach Timeout mit Exit-Code 124 und Meldung `[program timed out after N quanta]`.
+- **IPC-Mailboxen:** Syscalls 17 `SEND(pid, ptr, words)` und 18 `RECV(ptr, words)`,
+  eine Nachricht à 0..32 Wörter pro Prozess, nicht blockierend; Fehler `-11` (Ziel),
+  `-12` (voll), `-13` (zu groß/Puffer zu klein); `std.gen` mit `sys_setprio`,
+  `sys_getprio`, `sys_send`, `sys_recv`.
+- **Shell/Tests:** `ps` zeigt zusätzlich `prio` und `limit`; `sysinfo` zeigt
+  Prioritäts-Quanten und IPC-Zeile; 24 Shell-Befehle; neuer Boot-Test
+  `test_scheduler_priorities_time_limits_and_mailbox_ipc` (3 Boots: Prioritäten
+  `BBBBAAAA` + `SETPRIO/GETPRIO` + `prio`-Fehler, Timeout `spin.gx` nach 1 Quantum +
+  `quick.gx` im Limit + `limit`-Fehler, IPC-Sender/-Empfänger mit Fehlercodes).
+- **Benchmark:** `tools/bench.py` Abschnitt `scheduler` (2× `fib.gx` unter
+  Round-Robin, Context-Switches/Timer-IRQs/Yields aus `sysinfo`, 3 Läufe);
+  vollständige Suite inkl. GUI neu gemessen (`build/benchmarks.json`, 20.12.2026).
+
+## Neu (20.12.2026, vierte Runde): Signale/Kill, IPC-Warteschlangen, Heap-`free`
+
+- **Signale:** Syscall 19 `KILL(pid, sig)` (1..31) und Shell `kill <pid> [sig]`
+  (Standard 15); Standardaktion beendet das Ziel mit Exit `128+sig`, Flag
+  `proc_signal`, Meldung `[program killed by signal N]`; Fehler `-11` ungültige PID,
+  `-14` ungültiges Signal; kein Handler/Rechteprüfung.
+- **IPC:** FIFO-Warteschlange mit 4 Nachrichten à 32 Wörtern pro Prozess; Syscall 20
+  `RECV_WAIT(ptr, words)` blockiert bei leerer Warteschlange (`ST_WAITING`, `WAIT_IPC=-1`),
+  PC/Argumente bleiben für Retry erhalten; `SEND` weckt (`proc_wake_ipc`).
+- **Heap:** `heap_free` mit 8-Byte-Header, First-Fit-Frei-Liste, Nullung bei jeder
+  Zuteilung, Doppel-Free-Schutz; keine Koaleszenz/Teilung/`realloc`.
+- **Tests:** `test_signals_blocking_ipc_and_heap_free` (3 Boots: Signale,
+  blockierendes IPC, Heap-`free`; Boot 19 → 20; gesamt **179**); IPC-/Heap-Bestandstests
+  auf Warteschlange/Header angepasst.
+- **Offen:** Benchmarks nach dieser Runde nicht neu gemessen.
+
+## Neu (21.12.2026): 11 Shell-Ideen + Ideenliste
+
+- `wc <file>...` (Zeichen, Zeilen, Bytes), `head <file> [lines]` (Standard 5),
+  `grep <text> <file>` (Trefferzeilen, sonst `grep: no match`), `rm <file>...` und
+  `touch <file>...` mit mehreren Argumenten; Shell-Hilfe 31 Befehle.
+- `IDEAS_500.md`: 500 nummerierte Ideen in 25 Gruppen; 11 davon umgesetzt, der Rest
+  ist offen.
+- Test `test_shell_copy_move_touch_and_multicat` erweitert; gesamt unverändert 179 Tests.
+- Bekannte Grenze im Test sichtbar: Root-Verzeichnis fasst nur 16 Einträge.
 
 ## Offen / nicht implementiert (priorisiert)
 
-1. **MMU/Paging, COW, NX/W^X, Guard Pages, Heap, Stackschutz** (Isolation/Sicherheit;
-   Slot-Wiederverwendung und `SCRATCH` werden genullt, aktive Slots haben keinen Guard).
-2. **Prozess-/Syscall-Ausbau:** Dateisyscalls (`open/read/write` auf GFS, `brk`),
-   Threads, IPC, Signale, Prioritäten/MLFQ/Fairness, Zeitlimits, Rechte/Capabilities;
-   Kernel-Shell kooperativ (IE aus), nur User-Prozesse präemptiv.
+1. **MMU/Paging, COW, NX/W^X, Guard Pages, Stackschutz** (Isolation/Sicherheit;
+   Slot-Wiederverwendung und `SCRATCH` werden genullt, aktive Slots haben keinen Guard;
+   Heap ist ein Bump-Allokator ohne `free`, Begrenzung nur per `BRK`-Prüfung).
+2. **Prozess-/Syscall-Ausbau:** Threads, MLFQ/Fairness, Prioritäts-Vererbung,
+   Rechte/Capabilities, Signal-Handler, Urheber-PID/größere IPC-Tiefe, Datei-fds nur
+   4 pro Prozess, nur ein Writer global, Write-Open nur Root-Dateien, Heap-Koaleszenz/
+   `realloc`; Kernel-Shell kooperativ (IE aus), nur User-Prozesse präemptiv.
 3. **GFS2:** Journal/COW, Extents, Power-Loss-Tests, Reparatur.
 4. **Sprache/Stdlib:** Structs, Enums, Byte-Strings, dynamische Arrays, Testframework.
 5. **Compiler-Ausbau:** CSE/LICM/Inlining/globale Propagation, SSA,
@@ -114,10 +184,11 @@ nichts wurde gepusht.
 
 ## Bekannte Fehler / Einschränkungen
 
-- Keine fehlschlagenden Tests (176/176 voll, 174+2 übersprungen fast); bekannte
+- Keine fehlschlagenden Tests (179/179 voll, 177+2 übersprungen fast); bekannte
   funktionale Grenzen (Details `LIMITATIONS.md`, `TECHNICAL_DEBT.md`, `ERRORS.md`):
   Gast-Verzeichnisoperationen nur auf Root-Ebene; Root im Boot-Image nach 16 Einträgen
-  voll; keine MMU/Heap/Threads/IPC/Signale/Dateisyscalls; Kernel-Fault (auch im
+  voll; keine MMU/Threads/IPC/Signale, kein Heap-`free`, nur 1 Writer/4 fds, Write-Open
+  nur Root; Kernel-Fault (auch im
   Trap-Handler) panikt mit `exit(1)`; Scheduler ohne Prioritäten/MLFQ/Zeitlimits und ohne
   Benchmark; GUI-Demos im O1-Image langsam; O2 ohne IR-Pässe (Baseline), O3 mit lokalen
   IR-Pässen (kein CSE/LICM/Inlining/SSA); alle allokablen Register caller-saved →
@@ -134,13 +205,16 @@ Round-Robin am 20.12.2026 mit `ABAB…`-Präemption und Fault-Recovery).
 
 ## Nächste konkrete Entwicklungsaufgabe
 
-**Level-5-Härtung:** Dateisyscalls/`brk` und Heap-Allokator oder MMU/Paging sowie
-Guard-Schutz; danach Threads/IPC/Prioritäten und ein Scheduler-Benchmark.
-Die vorherige Aufgabe (User-Mode-Erzwingung, Syscall-ABI, Prozessverwaltung,
-Round-Robin-Scheduler inklusive Isolations-/Scheduling-Tests und Review-Härtung mit
-Slot-Nullung/`SCRATCH`-Nullung) ist **erledigt**; Belege:
-`TEST_RESULTS.md` (176/176), `build/test_results.json`, `ERRORS.md` E-31..E-40,
-`EXPERIMENTS.md` E14.
+**Level-5-Härtung, nächster Schritt:** Dateisyscalls, Heap mit `free`, Prioritäten,
+Zeitlimits, IPC-Warteschlangen mit blockierendem Empfang, Signale/Kill und
+Scheduler-Benchmark sind umgesetzt und getestet (Syscalls 11–20, Boot-Tests
+`test_user_file_syscalls_heap_and_error_codes`,
+`test_scheduler_priorities_time_limits_and_mailbox_ipc` und
+`test_signals_blocking_ipc_and_heap_free`; Belege 179/179 in `build/test_results.json`,
+Scheduler-Messung in `build/benchmarks.json` vom 22:58:03Z). Als Nächstes: Threads,
+MLFQ/Fairness, Signal-Handler, Heap-Koaleszenz/`realloc`; danach MMU/Paging mit
+Guard-Seiten/W^X; außerdem Schreiben in Unterverzeichnisse, mehrere Writer,
+Dateirechte und Root-Verzeichnis > 16 Einträge.
 
 ## Fortsetzung
 

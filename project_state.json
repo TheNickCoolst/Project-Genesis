@@ -10,39 +10,39 @@
     "date_utc": "2026-12-20",
     "build_image": "build/genesis.img",
     "build_image_bytes": 1310720,
-    "build_image_sha256": "422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e",
+    "build_image_sha256": "03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d",
     "bootloader_bytes": 435,
-    "kernel_gex_bytes": 123232,
-    "kernel_code_bytes": 74684,
-    "kernel_data_bytes": 48512,
+    "kernel_gex_bytes": 173980,
+    "kernel_code_bytes": 114392,
+    "kernel_data_bytes": 59548,
     "apps": 8,
     "root_files": 12,
     "fsck": "clean",
     "test_summary": {
-      "total": 176,
-      "passed": 176,
+      "total": 179,
+      "passed": 179,
       "failed": 0,
       "errors": 0,
       "skipped": 0,
-      "duration_seconds": 323.439,
+      "duration_seconds": 217.322,
       "fast_mode": false,
-      "timestamp_utc": "2026-12-20T13:50:59.798259+00:00",
+      "timestamp_utc": "2026-12-20T23:39:15.879930+00:00",
       "report": "build/test_results.json"
     },
     "benchmark_report": "build/benchmarks.json",
     "git_commit": "see git log -1; changes uncommitted, no push",
     "fast_test_summary": {
-      "total": 176,
-      "passed": 174,
+      "total": 179,
+      "passed": 177,
       "failed": 0,
       "errors": 0,
       "skipped": 2,
-      "duration_seconds": 163.132,
+      "duration_seconds": 143.809,
       "fast_mode": true,
-      "timestamp_utc": "2026-12-20T13:55:52.616551+00:00",
+      "timestamp_utc": "2026-12-20T23:35:38.491946+00:00",
       "report": "build/test_results_fast.json"
     },
-    "benchmark_report_timestamp_utc": "2026-12-18T15:55:02Z",
+    "benchmark_report_timestamp_utc": "2026-12-20T22:58:03Z",
     "ir_before_report": "build/ir_before.json",
     "ir_after_report": "build/ir_after.json",
     "work_items_report": "WORK_ITEMS_100.md",
@@ -53,17 +53,19 @@
     "opt_level": 1,
     "user_process_slots": 7,
     "user_slot_bytes": 262144,
-    "syscall_count": 11,
-    "scheduler": "round-robin, quantum 2000 timer ticks",
-    "benchmark_note": "Full benchmark suite dated 2026-12-18 and compiler/O3 benchmarks dated 2026-12-19; NOT re-measured after user-mode/scheduler changes and review hardening of 2026-12-20; no scheduler/context-switch benchmarks.",
-    "user_mode_report": "ERRORS.md E-31..E-40; EXPERIMENTS.md E14"
+    "syscall_count": 20,
+    "scheduler": "priority round-robin, 3 levels (0 high/1000, 1 normal/2000, 2 low/4000 ticks), time limit in quanta (exit 124), FIFO IPC queue (4 msgs x 32 words, blocking RECV_WAIT), signals KILL 1..31 (exit 128+sig)",
+    "benchmark_note": "Full suite (incl. GUI and scheduler section) measured 2026-12-20T22:58:03Z on build 5680e12b...; NOT re-measured after the later signals/IPC-queue/heap-free changes (build faf0d3b7..., 179 tests); IR O2/O3 JSON files (build/ir_o2.json, build/ir_o3.json) were NOT regenerated.",
+    "user_mode_report": "ERRORS.md E-31..E-40; EXPERIMENTS.md E14; file syscalls/heap and priorities/time limits/IPC in CHANGELOG 2026-12-20",
+    "shell_commands": 31,
+    "ideas_backlog": "IDEAS_500.md: 500 ideas in 25 groups; 11 implemented (wc with words, head, tail, grep -n/-c, multi-arg rm/touch, calc, sleep); rest open/not implemented"
   },
   "achieved_levels": {
     "1_virtual_processor": "reached",
     "2_assembler_system": "reached",
     "3_programming_language": "reached_core",
     "4_bootable_kernel": "reached",
-    "5_standalone_os": "partial (FS, shell, apps, persistence, user-mode base-and-bound slots, syscall ABI, process PCB and round-robin timer scheduler implemented/tested 2026-12-20; no MMU/paging, heap, threads, IPC, signals, file syscalls or permissions)",
+    "5_standalone_os": "partial (FS, shell, apps, persistence, user-mode base-and-bound slots, syscall ABI 0-20 incl. GFS file syscalls, BRK, heap_alloc/heap_free first-fit free list, priorities with 3 queues, time limits in quanta, FIFO IPC queues with non-blocking SEND/RECV and blocking RECV_WAIT, signals KILL 1..31, process PCB and preemptive scheduler implemented/tested 2026-12-20; no MMU/paging, no threads, no MLFQ/fairness, no signal handlers/permissions, no heap coalescing/realloc)",
     "6_graphical_os": "demo (native framebuffer desktop and 3D demo; no interactive window manager)",
     "7_development_platform": "not reached (host toolchain only; no in-GENESIS compile/run workflow)",
     "8_self_hosting": "not reached (Stage 0/1 only, compiler in Python)",
@@ -116,11 +118,25 @@
     "Shell/stdlib user-mode integration (2026-12-20): 22 shell commands incl. spawn, wait [pid], ps; extended sysinfo; mode-aware std/gfx/monitor wrappers; new language builtins syscall, csrr, csrw, trap_return, fnptr across stack/O2/O3",
     "Review hardening 2026-12-20: proc_zero_slot zeroes full 256 KiB slot before every reuse (proc_slot_used; first use covered by zeroed RAM); SCRATCH cleared on every process switch and in proc_init; TIMECMP=ticks()+sched_quantum on same clock as CPU timer check; trap handler classifies kernel/user faults by saved previous mode (STATUS bit 2) and panics with EPC; sysinfo reports faults; monitor stack line mode-dependent; RANDOM write docs corrected; dead helpers removed",
     "Tests 2026-12-20: 176/176 full in 323.439 s, 174 passed/2 skipped fast in 163.132 s; CPU 46, Lang 40, Boot 17 with new tests for context/window/privilege/timer incl. non-deterministic timer clock, system builtins, isolation/fault-recovery/syscall ABI, round-robin ABAB preemption, yield/wait PID, 7-slot limit, slot reuse zeroing + SCRATCH=0",
-    "Docs/state sync 2026-12-20: user-mode/syscall/scheduler/review hardening/176 tests in ARCHITECTURE, KERNEL_DESIGN, CPU/ISA/ABI/MEMORY/SECURITY, README, USER_GUIDE, LANGUAGE_SPECIFICATION, DEVELOPER_GUIDE, LIMITATIONS, ROADMAP, NEXT_STEPS, TECHNICAL_DEBT, TEST_RESULTS, CHANGELOG, ERRORS E-31..E-40, EXPERIMENTS E14, HYPOTHESES H17, RESEARCH, DECISIONS D18-D21, FINAL_REPORT, BENCHMARKS note, PROJECT_STATE/project_state.json"
+    "Docs/state sync 2026-12-20: user-mode/syscall/scheduler/review hardening/176 tests in ARCHITECTURE, KERNEL_DESIGN, CPU/ISA/ABI/MEMORY/SECURITY, README, USER_GUIDE, LANGUAGE_SPECIFICATION, DEVELOPER_GUIDE, LIMITATIONS, ROADMAP, NEXT_STEPS, TECHNICAL_DEBT, TEST_RESULTS, CHANGELOG, ERRORS E-31..E-40, EXPERIMENTS E14, HYPOTHESES H17, RESEARCH, DECISIONS D18-D21, FINAL_REPORT, BENCHMARKS note, PROJECT_STATE/project_state.json",
+    "File syscalls and brk/heap (2026-12-20): syscalls 11 OPEN(path,flags), 12 READ(fd,ptr,words), 13 CLOSE(fd), 14 BRK(addr); WRITE extended to file fds 3..6; 4 file fds per process, fd_ino/fd_off/fd_mode tables, validated user path copy; single global write buffer at 0x80000 (192000 B, reused loader staging area), commit on CLOSE/exit/fault (proc_close_all), truncate on write-open (root-level names 1..23 chars); error codes -1..-10; per-process heap between align16(payload) and trampoline 0x330000, grow zeroes new bytes; std sys_open/sys_read/sys_close/sys_brk, heap_init/heap_alloc (bump, 8-byte aligned, zeroed, no free)",
+    "Tests 2026-12-20 (file syscalls/heap): 177/177 full in 177.725 s, 175 passed/2 skipped fast in 97.667 s; new boot test test_user_file_syscalls_heap_and_error_codes (error codes, 148-word 2-block file read back in 17-word chunks, second-writer -10, auto-commit on exit, write-owner reset, heap alignment/zeroing/limits/regrow zeroing, shell cat and host fsck/byte check)",
+    "Docs/state sync 2026-12-20 (file syscalls/heap): ABI_SPECIFICATION, CHANGELOG, PROJECT_STATE, project_state.json, NEXT_STEPS, LIMITATIONS, USER_GUIDE, README, TEST_RESULTS",
+    "Scheduler priorities, time limits, mailbox IPC (2026-12-20): 3 priority levels (0 high/1 normal/2 low) with quantum 1000/2000/4000 timer ticks; scheduler picks smallest priority level, round-robin within level; syscalls 15 SETPRIO, 16 GETPRIO; shell prio <pid> <0..2>; per-process time limit in timer quanta (proc_limit/proc_quanta/proc_timeout), timeout exits 124 with [program timed out after N quanta]; shell limit <pid> <n>; non-blocking mailbox IPC syscalls 17 SEND(pid,ptr,words) and 18 RECV(ptr,words) with one 32-word message per process, errors -11 invalid target, -12 full, -13 too large/small buffer; ps shows prio/limit; sysinfo shows priority quanta and IPC line; 24 shell commands; std sys_setprio/sys_getprio/sys_send/sys_recv",
+    "Tests 2026-12-20 (scheduler/IPC): 178/178 full in 193.579 s, 176 passed/2 skipped fast in 111.187 s; new boot test test_scheduler_priorities_time_limits_and_mailbox_ipc (priority order BBBBAAAA, SETPRIO/GETPRIO and shell prio/limit error paths, spin timeout after 1 quantum, quick within limit, mailbox send/recv errors and ping message)",
+    "Benchmark 2026-12-20 (full suite incl. GUI, build/benchmarks.json 22:58:03Z): new scheduler section with 2 spawned fib.gx -> 103 context switches, 100 timer IRQs, 1 yield, median 5.432 s, 43575 cycles/switch; CPU 0.746 M instr/s, boot 1.49 s, GFS host write 967.7 MiB/s, desktop 26.6 s/frame, shapes 58.0 s/6 frames; compiler O0-O3 sizes refreshed; docs BENCHMARKS.md section 10",
+    "Docs/state sync 2026-12-20 (scheduler/IPC): ABI_SPECIFICATION, CHANGELOG, PROJECT_STATE, project_state.json, NEXT_STEPS, LIMITATIONS, USER_GUIDE, README, TEST_RESULTS, BENCHMARKS, FINAL_REPORT",
+    "Signals/KILL, IPC queues with blocking receive, heap_free (2026-12-20): syscall 19 KILL(pid,sig 1..31) and shell kill <pid> [sig] (default SIGTERM 15) terminate target with exit (128+sig)&255, proc_signal flag, [program killed by signal N], errors -11 invalid pid, -14 invalid signal; FIFO IPC queue with 4 messages x 32 words per process (mb_head/mb_count/mb_len[32]/mb_data[1024]); syscall 20 RECV_WAIT blocks in ST_WAITING with WAIT_IPC=-1 keeping PC and args for retry, SEND wakes via proc_wake_ipc; std SIG_INT/SIG_KILL/SIG_TERM, sys_kill, sys_recv_wait; heap_free with 8-byte header [next_free, size|1], first-fit free list, zeroed payload on every allocation, double-free guard, heap_free(0) no-op; shell help 25 commands; sysinfo IPC line updated",
+    "Tests 2026-12-20 (signals/IPC/heap): 179/179 full in 237.843 s, 177 passed/2 skipped fast in 136.919 s; new boot test test_signals_blocking_ipc_and_heap_free (shell kill + error cases, app sys_kill codes -11 -14 -14 0 -11, kill signal 9, blocking waiter woken by sender, heap layout/reuse/zeroing/double-free/BRK growth); existing heap/IPC tests adapted",
+    "Docs/state sync 2026-12-20 (signals/IPC/heap): ABI_SPECIFICATION, CHANGELOG, PROJECT_STATE, project_state.json, NEXT_STEPS, LIMITATIONS, USER_GUIDE, README, TEST_RESULTS, BENCHMARKS note, FINAL_REPORT",
+    "Shell tools + ideas backlog 21.12.2026: wc <file>... (chars/lines/bytes), head <file> [lines] (default 5), grep <text> <file> (matching lines or 'grep: no match'), rm <file>... and touch <file>... multi-argument; helper text_line_has; shell help 28 commands; IDEAS_500.md with 500 numbered ideas in 25 categories (only 5 of 500 implemented; rest open/not implemented)",
+    "Tests 21.12.2026: test_shell_copy_move_touch_and_multicat extended for wc/head/grep/multi-touch/multi-rm; 179/179 full in 269.662 s, 177 passed/2 skipped fast in 137.277 s; image SHA b00aad4d..., kernel 167996 B (110040 code + 57916 data)",
+    "Shell tools batch 2 (21.12.2026): tail <file> [lines], wc word count, grep -n and -c, calc <a> <op> <b> (+ - * / %, div-by-zero message), sleep <ticks>; shell help 31 commands; 11 of 500 ideas implemented",
+    "Tests 21.12.2026 batch 2: test_shell_copy_move_touch_and_multicat extended; 179/179 full in 217.322 s, 177 passed/2 skipped fast in 143.809 s; image SHA 03bdee9f..., kernel 173980 B (114392 code + 59548 data)"
   ],
   "open_tasks": [
-    "Extend process/syscall layer: GFS file syscalls (open/read/write), brk, threads, IPC, signals, priorities/MLFQ/fairness, time limits, scheduler benchmarks; kernel shell stays cooperative (IE off)",
-    "Implement MMU/paging, process address spaces, copy-on-write, heap allocator (free-list/buddy/slab), stack guards, W^X (slot reuse zeroing and SCRATCH clearing done 2026-12-20)",
+    "Extend process/syscall layer: threads, MLFQ/fairness, priority inheritance, signal handlers, IPC sender id and deeper queues, multiple writers, write in subdirectories, seek/unlink/stat syscalls, permissions/capabilities; kernel shell stays cooperative (IE off) — file syscalls, heap alloc/free, 3-level priorities, quantum time limits, FIFO IPC with blocking receive and signals KILL done 2026-12-20",
+    "Implement MMU/paging, process address spaces, copy-on-write, heap allocator with free (free-list/buddy/slab; bump heap on BRK exists), stack guards, W^X (slot reuse zeroing and SCRATCH clearing done 2026-12-20)",
     "GFS2: journaling or COW, extents, power-loss simulation, fsck repair, timestamps, permissions",
     "Language/stdlib: structs, enums, byte strings, dynamic arrays, test framework in Genesis, API examples/tests",
     "Compiler expansion: CSE, LICM, inlining, global propagation, interval splitting/coalescing, SSA option, bounds-check elimination for dynamic loop indices, larger O3 gains (local O3 passes, O3 differential/snapshot tests and O3-vs-O2 benchmark done 19.12.2026)",
@@ -140,13 +156,13 @@
     {
       "rank": 1,
       "id": "TD-01/TD-02 (remaining)",
-      "task": "Process/syscall enhancements, file syscalls/brk, threads, IPC, signals, priorities/MLFQ/fairness, time limits, scheduler benchmarks",
-      "reason": "user-mode enforcement, syscall ABI, PCB table, fault recovery, round-robin timer scheduler and isolation review hardening (slot/SCRATCH zeroing, timer clock, fault mode) done 2026-12-20 (176 tests); remaining process features/fairness block full milestone 5"
+      "task": "Process/syscall enhancements: threads, MLFQ/fairness, priority inheritance, signal handlers, sender id/queue depth, permissions (file syscalls, heap alloc/free, priorities, time limits, FIFO/blocking IPC, signals KILL done 2026-12-20)",
+      "reason": "user-mode enforcement, syscall ABI (0-20), PCB table, fault recovery, isolation hardening, file syscalls, heap alloc/free, priorities/time limits, IPC queues with blocking receive, signals and scheduler benchmark done 2026-12-20 (179 tests); remaining process features/fairness block full milestone 5"
     },
     {
       "rank": 2,
       "id": "TD-04/TD-16",
-      "task": "Paging/MMU, heap, stack protection, W^X",
+      "task": "Paging/MMU, heap free/free-list, stack protection, W^X",
       "reason": "isolation remains bounded by base-and-bound slots (reused slots are zeroed); dynamic data missing"
     },
     {
@@ -182,9 +198,9 @@
   },
   "failed_tests": [],
   "known_issues": [
-    "Process layer partial: user-mode slots, PCB table, syscall ABI, fault recovery and round-robin scheduler exist (2026-12-20), including slot reuse zeroing and SCRATCH clearing on every switch; no threads, IPC, signals, priorities/MLFQ/fairness, time limits, file syscalls (open/read/write on GFS) or brk; kernel shell runs with IE off and yields cooperatively; no scheduler/context-switch benchmarks",
-    "No MMU/paging/COW/NX/W^X/stack guard; isolation uses fixed 7x256 KiB base-and-bound slots; MMIO/kernel RAM blocked, framebuffer shared; reused slots are fully zeroed and SCRATCH is cleared on every switch; user faults terminate only the process, kernel faults (including in trap handler) panic with exit(1)",
-    "No heap allocator, no GC, no ownership; language lacks structs/enums/generics/byte strings/dynamic arrays",
+    "Process layer partial: user-mode slots, PCB table, syscall ABI 0-20 incl. GFS file syscalls, BRK, heap_alloc/heap_free (first-fit free list, no coalescing), 3 priority levels (quantum 1000/2000/4000 ticks), time limits in timer quanta (exit 124), FIFO IPC queues (4 msgs x 32 words per process; non-blocking SEND/RECV, blocking RECV_WAIT), signals KILL 1..31 (immediate default termination, exit 128+sig, no handlers/permission checks), preemptive scheduler with counters and one scheduler benchmark scenario (2x fib.gx) exist (2026-12-20); no threads, no MLFQ/fairness/priority inheritance, no sender id in messages, no file permissions/seek/unlink/stat syscalls; kernel shell runs with IE off and yields cooperatively; root directory holds only 16 entries",
+    "No MMU/paging/COW/NX/W^X/stack guard; isolation uses fixed 7x256 KiB base-and-bound slots; MMIO/kernel RAM blocked, framebuffer shared; reused slots are fully zeroed and SCRATCH is cleared on every switch; user faults terminate only the process (open write fds are committed on exit/fault), kernel faults (including in trap handler) panic with exit(1)",
+    "Heap has heap_alloc/heap_free with an 8-byte block header and first-fit free list (zeroed payload, double-free guard, no coalescing/splitting/realloc/size validation); max one writer file buffer of 192000 B; no GC/ownership; language lacks structs/enums/generics/byte strings/dynamic arrays",
     "IR backend only from O2 (O0/O1 use stack backend); O2 has no IR opt passes and stays the benchmark baseline (ir_opt_stats None), O3 runs local conservative IR passes (folding, identities incl. x-x/x/1/x%1/x|x, local copy/const propagation, DCE, jump threading); no CSE/LICM/inlining/SSA/global propagation, no coalescing/interval splitting, TAC not SSA; all allocatable registers caller-saved -> spill-everywhere across calls (call liveness is instruction-accurate); bounds-check elimination only for constant indices; O3 benchmark 19.12.2026 on four apps: size -0.53..-1.05%, retired instructions -0.24..-1.44% vs O2, outputs/exit/frames identical",
     "GFS1 has no journaling/COW/transactions/permissions/timestamps/repair; contiguous allocation; root directory limited to 16 entries in the boot image",
     "Guest fs_delete and fs_mkdir operate on root level only",
@@ -275,16 +291,58 @@
         "test_cli": 9,
         "test_runner": 2
       },
-      "current_176_added_tests": "Boot: slot reuse zeroes all previous bytes and SCRATCH=0 (test_slot_reuse_zeroes_previous_process_memory; failed before fix with slot residual 324478056 and scratch 1437209140); CPU: timer compare uses non-deterministic timer clock (test_timer_compare_uses_timer_clock_in_non_deterministic_mode); context test additionally checks saved previous-mode bits"
+      "current_176_added_tests": "Boot: slot reuse zeroes all previous bytes and SCRATCH=0 (test_slot_reuse_zeroes_previous_process_memory; failed before fix with slot residual 324478056 and scratch 1437209140); CPU: timer compare uses non-deterministic timer clock (test_timer_compare_uses_timer_clock_in_non_deterministic_mode); context test additionally checks saved previous-mode bits",
+      "current_177_full_suite": "177/177 passed in 177.725 s incl. GUI/3D (build/test_results.json, 2026-12-20T22:43:19.942191+00:00)",
+      "current_177_fast_suite": "175 passed, 2 skipped in 97.667 s (build/test_results_fast.json, 2026-12-20T22:40:13.686578+00:00)",
+      "current_177_per_module": {
+        "test_isa": 18,
+        "test_cpu": 46,
+        "test_toolchain": 20,
+        "test_lang": 40,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 18,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "current_177_added_tests": "Boot: test_user_file_syscalls_heap_and_error_codes (file syscalls OPEN/READ/WRITE/CLOSE, error codes, multi-block read/write, auto-commit on exit, write-owner reset, BRK/heap alignment/zeroing/limits/regrow, host fsck and byte verification)",
+      "current_178_full_suite": "178/178 passed in 193.579 s incl. GUI/3D (build/test_results.json, 2026-12-20T22:57:28.466309+00:00)",
+      "current_178_fast_suite": "176 passed, 2 skipped in 111.187 s (build/test_results_fast.json, 2026-12-20T22:54:14.821450+00:00)",
+      "current_178_per_module": {
+        "test_isa": 18,
+        "test_cpu": 46,
+        "test_toolchain": 20,
+        "test_lang": 40,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 19,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "current_178_added_tests": "Boot: test_scheduler_priorities_time_limits_and_mailbox_ipc (priorities BBBBAAAA + SETPRIO/GETPRIO, prio/limit command errors, timeout after 1 quantum, quick app within limit, IPC SEND/RECV error codes and ping message)",
+      "current_179_full_suite": "179/179 passed in 237.843 s incl. GUI/3D (build/test_results.json, 2026-12-20T23:15:05.667280+00:00)",
+      "current_179_fast_suite": "177 passed, 2 skipped in 136.919 s (build/test_results_fast.json, 2026-12-20T23:11:07.772292+00:00)",
+      "current_179_per_module": {
+        "test_isa": 18,
+        "test_cpu": 46,
+        "test_toolchain": 20,
+        "test_lang": 40,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 20,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "current_179_added_tests": "Boot: test_signals_blocking_ipc_and_heap_free (shell/app KILL with error codes and exit 128+sig, blocking waiter woken by sender, heap free/reuse/zeroing/double-free/BRK growth); adapted heap offsets and 4-message IPC queue expectations in existing tests"
     },
     "benchmarks": {
       "cpu_interpretation_best_m_instr_per_s": 0.514258943995369,
-      "cpu_median_wall_s": 0.8818825170001219,
+      "cpu_median_wall_s": 0.5411048750393093,
       "cycles_per_instruction": 1.0,
-      "boot_to_shell_exit_cycles": 795903,
-      "boot_to_shell_exit_wall_s": 1.3827284679991863,
-      "boot_and_run_fib_cycles": 1688909,
-      "boot_and_run_fib_wall_s": 2.966652062999856,
+      "boot_to_shell_exit_cycles": 1256121,
+      "boot_to_shell_exit_wall_s": 1.4868297079810873,
+      "boot_and_run_fib_cycles": 2832673,
+      "boot_and_run_fib_wall_s": 3.3413226660341024,
       "profile_fib_steps": 39871,
       "profile_fib_wall_s": 0.19467757799975516,
       "profile_fib_opcodes_top": {
@@ -305,14 +363,14 @@
         "control": 1
       },
       "desktop_frames": 1,
-      "desktop_cycles": 13733192,
-      "desktop_wall_s": 24.574627764999605,
+      "desktop_cycles": 20777294,
+      "desktop_wall_s": 26.591564500005916,
       "shapes_frames": 6,
-      "shapes_cycles": 25842200,
-      "shapes_wall_s": 47.49330587899931,
-      "gfs_host_write_mib_s": 484.42102073333524,
-      "gfs_host_read_mib_s": 5582.8493380430455,
-      "gfs_host_fsck_ms": 0.1139799987868173,
+      "shapes_cycles": 39858312,
+      "shapes_wall_s": 58.03787854197435,
+      "gfs_host_write_mib_s": 967.7395091281401,
+      "gfs_host_read_mib_s": 5555.570741903939,
+      "gfs_host_fsck_ms": 0.0702079851180315,
       "compiler_opt_sizes_bytes": {
         "fib": [
           10788,
@@ -841,7 +899,22 @@
             }
           }
         }
-      }
+      },
+      "timestamp_utc": "2026-12-20T22:58:03Z",
+      "build_image_sha256": "5680e12b56a1064d6aa048ce0b8a816292cdc3c9c7e672af3f8bf152a9f87585",
+      "cpu_best_steps_per_s": 746471.2088996305,
+      "scheduler": {
+        "script": "spawn fib.gx\nspawn fib.gx\nwait\nsysinfo\nexit\n",
+        "median_wall_s": 5.432424500002526,
+        "context_switches": 103,
+        "timer_irqs": 100,
+        "yields": 1,
+        "programs_completed": 2,
+        "cycles_per_switch": 43575.42718446602,
+        "quantum_timer_ticks": 2000,
+        "priorities": "0 high (1000), 1 normal (2000), 2 low (4000) ticks"
+      },
+      "scheduler_note": "New 2026-12-20 section: two spawned fib.gx under the preemptive round-robin scheduler; counters read from guest sysinfo; 3 runs, deterministic cycles."
     },
     "experiments": {
       "E1_isa_roundtrip": "18/18 tests; validate_spec empty",
@@ -870,28 +943,29 @@
     "runtime_requirements": "Python >= 3.10; test host Linux cloud sandbox"
   },
   "next_concrete_task": {
-    "title": "Level 5 hardening: file syscalls/brk, heap or MMU, guard/W^X; then threads/IPC/priorities and scheduler benchmark",
+    "title": "Pick next items from IDEAS_500.md (500 ideas listed, 5 done)",
     "files": [
-      "genesis/cpu.py",
       "os/proc.gen",
+      "os/kernel.gen",
       "os/shell.gen",
-      "os/fs.gen",
+      "genesis/cpu.py",
       "lib/std.gen",
-      "tests/test_cpu.py",
       "tests/test_boot.py",
-      "KERNEL_DESIGN.md",
+      "tests/test_cpu.py",
       "ABI_SPECIFICATION.md",
-      "MEMORY_MODEL.md",
       "PROJECT_STATE.md",
-      "project_state.json"
+      "project_state.json",
+      "IDEAS_500.md"
     ],
     "steps": [
-      "Add GFS file syscalls (open/read/write/close) or brk/heap",
-      "Decide on MMU/paging or document base-and-bound limits further; add guard/W^X if feasible (slot reuse zeroing and SCRATCH clearing already done)",
-      "Add threads/IPC/signals or priority/MLFQ scheduling and scheduler/context-switch benchmarks",
-      "Extend isolation/syscall/scheduler tests and update docs/JSON/state"
+      "Read IDEAS_500.md, PROJECT_STATE.md, NEXT_STEPS.md",
+      "Run python3 -m genesis test --fast to confirm 179 tests baseline",
+      "Pick next ideas from IDEAS_500.md (e.g. tail, heap coalescing, signal handlers, MMU/paging)",
+      "Add tests, keep docs/JSON honest, do not commit/push unless asked",
+      "Pick next item: threads, MLFQ/fairness, signal handlers, heap coalescing/realloc, or paging/guard/W^X",
+      "Add tests, keep docs/JSON honest, do not commit/push unless asked"
     ],
-    "acceptance": "Existing 176 tests plus new tests pass; no unverified claims; benchmarks clearly dated; apps stay user-mode isolated with fault recovery, zeroed slot reuse and cleared SCRATCH."
+    "acceptance": "Existing 179 tests plus new tests pass; no unverified claims; benchmark JSON and timestamps dated; limits documented"
   },
   "artifacts": {
     "boot_image": "build/genesis.img",

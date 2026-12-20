@@ -1,10 +1,76 @@
 # NÄCHSTE SCHRITTE (priorisierte Aufgabenliste)
 
-Stand: 20.12.2026, nach 176/176 grünen Tests, abgeschlossener IR-/Regalloc-Aufgabe,
+Stand: 20.12.2026, nach 179/179 grünen Tests (inkl. Dateisyscalls/`brk`/Heap-`free`, Prioritäten/Zeitlimits, IPC-Warteschlangen, Signale), abgeschlossener IR-/Regalloc-Aufgabe,
 100-Punkte-Paket (O3-IR-Optimierer, Compound-Ops, Stdlib, Shell, CLI, Tests) und
 umgesetztem User-Mode/Syscall-ABI/Prozess-PCB/Round-Robin-Scheduler. Diese Liste ist
 für die unmittelbare Fortsetzung gedacht. Jede Aufgabe nennt Ziel, betroffene Dateien,
 konkrete Schritte und Abnahmekriterien.
+
+### 8. Signale/Kill, IPC-Warteschlangen mit blockierendem Empfang, Heap-`free` — **erledigt 20.12.2026**
+- **Umsetzung:** `SYS_KILL(pid, sig)` (1..31; Exit `128+sig`, `proc_signal`, Meldung
+  `[program killed by signal N]`, Fehler `-11/-14`) und Shell `kill <pid> [sig]`
+  (25 Befehle); FIFO-IPC-Warteschlange mit 4 Nachrichten à 32 Wörtern + `SYS_RECV_WAIT`
+  (blockiert in `ST_WAITING` mit `WAIT_IPC=-1`, PC und Argumente bleiben für Retry
+  erhalten; `SEND` weckt via `proc_wake_ipc`); `std.gen` mit `sys_kill`,
+  `sys_recv_wait`, `SIG_*` sowie `heap_free` (8-Byte-Header, First-Fit-Frei-Liste,
+  Nullung bei Zuteilung, Doppel-Free-Schutz).
+- **Tests:** `test_signals_blocking_ipc_and_heap_free` (Boot 19 → 20; gesamt **179**):
+  Shell-/App-Kill mit Fehlercodes, blockierender Empfang mit Wecken, Heap-Reuse/
+  Nullung/Doppel-Free/BRK-Wachstum; IPC-/Heap-Bestandstests angepasst.
+- **Beleg:** vollständig **179/179 bestanden in 237,843 s**
+  (`build/test_results.json`, 20.12.2026T23:15:05Z); Fast-Lauf **177 bestanden,
+  2 übersprungen in 136,919 s** (`build/test_results_fast.json`); Image-SHA256
+  `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d`, Kernel
+  173.980 B (Code 114.392, Daten 59.548).
+- **Offen/Grenzen:** keine Signal-Handler/Rechteprüfung, keine Urheber-PID in IPC,
+  feste Warteschlangentiefe 4, Heap ohne Koaleszenz/Teilung/`realloc`; Benchmarks
+  nicht neu gemessen.
+
+### 7. Prioritäten, Zeitlimits, IPC-Mailboxen, Scheduler-Benchmark — **erledigt 20.12.2026**
+- **Umsetzung:** `os/proc.gen` mit 3 Prioritäten (0 hoch/1 normal/2 niedrig), Quantum
+  1000/2000/4000 Timer-Ticks, Prioritäts-Round-Robin; Zeitlimit in Timer-Quanten
+  (`proc_limit/proc_quanta/proc_timeout`, Timeout Exit 124, Meldung
+  `[program timed out after N quanta]`); nicht blockierende Mailbox-IPC
+  (`SYS_SEND`/`SYS_RECV`, 1 Nachricht × 32 Wörter, Fehler `-11/-12/-13`); Syscalls
+  15 `SETPRIO`, 16 `GETPRIO`; Shell `prio`/`limit` (24 Befehle), `ps`-Spalten
+  `prio`/`limit`, `sysinfo`-Zeilen; `lib/std.gen` mit `sys_setprio/getprio/send/recv`.
+- **Tests:** `test_scheduler_priorities_time_limits_and_mailbox_ipc` (Boot 18 → 19;
+  gesamt **178**): `BBBBAAAA`-Prioritätsreihenfolge, `SETPRIO/GETPRIO`, `prio`/`limit`-
+  Fehlerfälle, Timeout `spin.gx` nach 1 Quantum, `quick.gx` im Limit, IPC-Fehlercodes
+  und Nachricht `ping`.
+- **Benchmark:** `tools/bench.py` Abschnitt `scheduler` (2× `fib.gx`): 103
+  Context-Switches, 100 Timer-IRQs, 1 Yield, Median 5,43 s, 43.575 Zyklen/Switch
+  (`build/benchmarks.json`, 20.12.2026T22:58:03Z; `BENCHMARKS.md` Abschnitt 10).
+- **Beleg:** vollständig **178/178 bestanden in 193,579 s** (`build/test_results.json`,
+  20.12.2026T22:57:28Z); Fast-Lauf **176 bestanden, 2 übersprungen in 111,187 s**
+  (`build/test_results_fast.json`); Image-SHA256
+  `5680e12b56a1064d6aa048ce0b8a816292cdc3c9c7e672af3f8bf152a9f87585`, Kernel
+  151.304 B (Code 98.904, Daten 52.360).
+- **Offen/Grenzen:** kein blockierendes IPC/keine Warteschlangen, kein Urheber,
+  keine Signale/Kill, keine Threads, kein MLFQ/Fairness/Vererbung, Prioritäten nur
+  3 Stufen, Limit nur ganze Quanten, Kernel-Shell kooperativ.
+
+### 6. Dateisyscalls + `brk`/Heap — **erledigt 20.12.2026**
+- **Umsetzung:** Syscalls 11–14 `OPEN(path, flags)`, `READ(fd, ptr, words)`,
+  `CLOSE(fd)`, `BRK(addr)`; `WRITE` zusätzlich für Datei-fds `3..6`; 4 fds pro Prozess,
+  Fehlercodes `-1..-10`; Write-Puffer `0x80000` (192.000 B, ein Writer global),
+  Commit bei `CLOSE`/Exit/Fault, Truncate beim Schreib-Open (Root-Namen 1..23 Zeichen);
+  Heap zwischen Image-Ende und `0x00330000`, Anwachsen genullt; `std.gen` mit
+  `sys_open/sys_read/sys_close/sys_brk`, `heap_init`, `heap_alloc` (Bump, 8-Byte-
+  Ausrichtung, kein `free`).
+- **Tests:** `test_user_file_syscalls_heap_and_error_codes` in `tests/test_boot.py`
+  (Boot 17 → 18; gesamt **177**): Fehlerpfade, 148-Wort-Datei über 2 Blöcke,
+  Lesen in 17-Wort-Stücken, `-10`, Auto-Commit beim Exit, Owner-Reset, Heap-Bereiche,
+  Regrow-Nullung, Shell-`cat`, Host-`fsck` und Dateibytes.
+- **Beleg:** vollständig **177/177 bestanden in 177,725 s** (`build/test_results.json`,
+  20.12.2026T22:43:19Z); Fast-Lauf **175 bestanden, 2 übersprungen in 97,667 s**
+  (`build/test_results_fast.json`); Image-SHA256
+  `67edd5209d694d078dca3487dfc1dd0f981a3c5f1921a0396f7c3fa08551788a`, Kernel
+  138.992 B (Code 89.856, Daten 49.104).
+- **Offen/Grenzen:** kein `free`/Reallokation, kein Paging/Guard/W^X, nur ein Writer
+  global, Write-Open nur Root-Dateien, Wortdateien, keine Dateirechte/Seek/Unlink-/
+  Verzeichnis-Syscalls, Root im Boot-Image nach 16 Einträgen voll (bekannt),
+  Benchmarks nicht neu gemessen.
 
 ### 5. User-Mode + Syscalls + Prozess-PCB + Round-Robin-Scheduler — **erledigt 20.12.2026**
 - **Umsetzung:** `genesis/cpu.py` mit User-Fenster (`UBASE`/`USIZE`, 256 KiB),
@@ -125,7 +191,7 @@ konkrete Schritte und Abnahmekriterien.
 
 ## P2 — Danach (Reihenfolge aus ROADMAP 30 Tage)
 
-5. **User-Mode + Syscalls + Prozess-PCB + Round-Robin-Scheduler — erledigt 20.12.2026** (siehe oben). **(Nächste Aufgabe: Dateisyscalls/`brk`, Slots nullen, Prioritäten/MLFQ, Zeitlimits.)**
+5. **User-Mode + Syscalls + Prozess-PCB + Round-Robin-Scheduler — erledigt 20.12.2026** (siehe oben). **Dateisyscalls/`brk`/Bump-Heap — erledigt 20.12.2026** (Aufgabe 6). **Prioritäten/Zeitlimits/IPC-Mailboxen/Scheduler-Benchmark — erledigt 20.12.2026** (Aufgabe 7). **Signale/Kill, IPC-Warteschlangen + blockierendes RECV_WAIT, Heap-`free` — erledigt 20.12.2026** (Aufgabe 8). **(Nächste Aufgabe: Threads, MLFQ/Fairness, Signal-Handler, Heap-Koaleszenz, danach Paging/Guard/W^X.)**
 6. **Timer-IRQ + Round-Robin-Scheduler** — erledigt 20.12.2026 (präemptiv, Quantum 2000,
    zwei Apps abwechselnd, Zähler in `sysinfo`); offen: Prioritäten/MLFQ, Scheduler-
    Benchmark.
@@ -164,10 +230,11 @@ konkrete Schritte und Abnahmekriterien.
 1. Lies `PROJECT_STATE.md`, `project_state.json`, `ARCHITECTURE.md`, `LIMITATIONS.md`
    und `NEXT_STEPS.md`.
 2. Prüfe den Arbeitsstand: `git log --oneline -5`, `git status`, `python3 -m genesis test --fast`.
-3. Aufgabe 0/1/2/4/5 (User-Mode/Syscalls/PCB/Round-Robin) sind erledigt; Aufgabe 3
-   ist teilweise erledigt (Runner-Helfer getestet, End-to-End-`--fast`-CLI-Test offen).
-   Nächste Schritte: Dateisyscalls/`brk`, Slots bei Reuse nullen, Prioritäten/MLFQ,
-   Zeitlimits, danach Paging/Heap (Aufgabe 7).
+3. Aufgaben 0/1/2/4/5/6/7/8 (User-Mode/Syscalls/PCB/Scheduler, Dateisyscalls/`brk`/
+   Heap-`free`, Prioritäten/Zeitlimits/IPC-Warteschlangen/Signale/Scheduler-Benchmark)
+   sind erledigt; Aufgabe 3 ist teilweise erledigt (Runner-Helfer getestet,
+   End-to-End-`--fast`-CLI-Test offen). Nächste Schritte: Threads, MLFQ/Fairness,
+   Signal-Handler, Heap-Koaleszenz/`realloc`, danach Paging/Guard-Seiten/W^X.
 4. Halte die Regeln ein: keine erfundenen Ergebnisse, jede Änderung testen, JSON-Berichte
    aktualisieren, Doku/`project_state.json` nachziehen; nur committen, wenn der Nutzer
    es verlangt, nicht pushen.

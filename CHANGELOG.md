@@ -1,5 +1,223 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: `tail`, `calc`, `sleep`, `wc`-Wörter, `grep -n/-c`)
+
+### Shell (`os/shell.gen`, 31 Befehle)
+- **`tail <file> [lines]`:** druckt die letzten `lines` Zeilen (Standard 5, 0 = keine);
+  fehlende Datei → `tail: cannot read file`.
+- **`wc <file>...`:** zählt jetzt auch Wörter (`name N chars N words N lines N bytes`).
+- **`grep [-n|-c] <text> <file>`:** `-n` zeigt Zeilennummern (`2:text`), `-c` zeigt
+  nur die Trefferzahl (auch `0`); Usage-Text aktualisiert.
+- **`calc <a> <op> <b>`:** Ganzzahl-Rechnung mit `+`, `-`, `*`, `/`, `%`;
+  Division durch 0 → `calc: division by zero`; andere Operatoren → Usage.
+- **`sleep <ticks>`:** wartet `n` Timer-Ticks (busy-wait auf `ticks()`, negative
+  Werte = 0).
+- Helfer unverändert (`text_line_has`); Help-Texte ergänzt.
+
+### Ideenliste
+- `IDEAS_500.md`: jetzt 11 umgesetzte Ideen markiert (davon 6 in dieser Runde).
+
+### Tests
+- `test_shell_copy_move_touch_and_multicat` erweitert um `tail` (2/0 Zeilen, fehlende
+  Datei), `wc`-Wörter (6), `grep -n`/`-c` (inkl. 0 Treffer), `calc` (+, -, *, /, %, /0,
+  unbekannter Operator), `sleep 5`; Testzahl **179**.
+- Vollständig **179/179 bestanden in 217,322 s** (`build/test_results.json`,
+  20.12.2026T23:39:15Z); Fast-Lauf **177 bestanden, 2 übersprungen in 143,809 s**
+  (`build/test_results_fast.json`, 20.12.2026T23:35:38Z).
+- Image-SHA256 `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d`,
+  Kernel 173.980 B (Code 114.392, Daten 59.548). Benchmarks nicht neu gemessen.
+
+## Unveröffentlicht — 21.12.2026 (Shell-Werkzeuge `wc`/`head`/`grep`, Mehrfach-Argumente, 500 Ideen)
+
+### Shell (`os/shell.gen`, 28 Befehle)
+- **`wc <file>...`:** gibt pro Datei `name <Zeichen> chars <Zeilen> lines <Bytes> bytes`
+  aus; Zeichen bis zur NUL-Grenze, Zeilen = Anzahl `\n`; fehlende Datei →
+  `wc: cannot read file` (pro Datei).
+- **`head <file> [lines]`:** druckt die ersten `lines` Zeilen (Standard 5, 0 = keine);
+  fehlende Datei → `head: cannot read file`.
+- **`grep <text> <file>`:** druckt alle Zeilen, die `text` enthalten; ohne Treffer
+  `grep: no match`; leeres Muster oder fehlende Argumente → Usage.
+- **`rm <file>...` und `touch <file>...`:** mehrere Argumente; Meldungen pro Datei.
+- Neuer Helfer `text_line_has(base, start, end, pat, pat_len)` (Teilstring-Suche in
+  Wort-Puffern); Help-Texte ergänzt.
+
+### Doku
+- **`IDEAS_500.md`:** 500 nummerierte Ideen in 25 Gruppen à 20 Ideen (Shell, FS,
+  Prozesse, Syscalls, Speicher, IPC, Textwerkzeuge, Compiler, Sprache, IR, CPU,
+  Toolchain, Tests, Boot, Sicherheit, GUI, Apps, Netzwerk, Treiber, Snapshots, CLI,
+  Doku, Performance, DX, Vision). Davon in dieser Runde umgesetzt: 5 Kategorien „Shell-
+  Befehle“/„Textwerkzeuge“ (`wc`, `head`, `grep`, `rm`/`touch` mehrfach); alle anderen
+  sind offen und nicht implementiert.
+
+### Tests
+- `test_shell_copy_move_touch_and_multicat` erweitert um `wc`, `head` (2/0 Zeilen,
+  fehlende Datei), `grep` (Treffer, kein Treffer, Usage), Mehrfach-`touch` und
+  Mehrfach-`rm`; Testzahl unverändert **179**.
+- Vollständig **179/179 bestanden in 269,662 s** (`build/test_results.json`,
+  20.12.2026T23:26:04Z); Fast-Lauf **177 bestanden, 2 übersprungen in 137,277 s**
+  (`build/test_results_fast.json`, 2026-12-20T23:21:34Z).
+- Image-SHA256 `b00aad4dead0bccda65a542768d729ea7fa551129bcddb356923307b412c13b3`,
+  Kernel 167.996 B (Code 110.040, Daten 57.916).
+- Hinweis: Root-Verzeichnis fasst weiterhin nur 16 Einträge; im Test mussten
+  temporäre Dateien vorher gelöscht werden. Benchmarks nicht neu gemessen.
+
+## Unveröffentlicht — 20.12.2026 (Signale/Kill, IPC-Warteschlangen + blockierendes RECV_WAIT, Heap-`free`)
+
+### Kernel/Syscalls (`os/proc.gen`)
+- **Signale:** Syscall 19 `KILL(pid, sig)` und Shell-Befehl `kill <pid> [sig]`
+  (Standard 15 = SIGTERM); Signale 1..31. Standardaktion beendet das Ziel sofort:
+  `proc_mark_killed` schließt/committet Dateien, setzt Exit `(128 + sig) & 255`,
+  Flag `proc_signal[pid] = sig`, weckt Waiter; Shell meldet
+  `[program killed by signal N]`. Fehlercodes `-11` (ungültige/inaktive PID),
+  `-14` (Signal außerhalb 1..31). Kein Handler, keine Rechteprüfung, kein Aufschieben;
+  Self-Kill löst Reschedule aus.
+- **IPC-Warteschlangen:** statt einer Mailbox nun FIFO mit 4 Nachrichten à 0..32
+  Wörtern pro Prozess (`mb_head/mb_count/mb_len[32]/mb_data[1024]`); `SEND` hängt an
+  (`-12` erst bei voller Warteschlange) und weckt ein in `RECV_WAIT` blockiertes Ziel
+  (`proc_wake_ipc`). Neuer Syscall 20 `RECV_WAIT(ptr, words)`: blockiert bei leerer
+  Warteschlange (`ST_WAITING`, `proc_wait_for = WAIT_IPC = -1`), PC bleibt auf der
+  Syscall-Instruktion und Argumente `a0..a3` bleiben unverändert, sodass der Aufruf
+  nach dem Wecken erneut ausgeführt wird. `RECV` liefert weiterhin 0 bei leerer
+  Warteschlange und `-13` bei zu kleinem Puffer (Nachricht bleibt vorn in der
+  Warteschlange). Initialisierung/Reap/Spawn setzen Warteschlange und Flags zurück.
+- `sysinfo`-IPC-Zeile auf 4 Nachrichten + `RECV_WAIT` aktualisiert; Shell-Hilfe 25
+  Befehle.
+
+### Stdlib (`lib/std.gen`)
+- `SYS_KILL/SYS_RECV_WAIT`, `SIG_INT/SIG_KILL/SIG_TERM`, `sys_kill`, `sys_recv_wait`.
+- **Heap mit `free`:** 8-Byte-Blockheader `[next_free, size|1]` (Bit 0 = frei);
+  `heap_alloc` sucht zuerst first-fit in der Frei-Liste (`heap_free_head`), sonst
+  Wachstum per `SYS_BRK`; Nutzdaten 8-Byte-aligned und bei jeder Zuteilung genullt
+  (auch bei Wiederbenutzung); `heap_free` schiebt den Block an den Listenkopf,
+  doppelter Free wird über das Frei-Bit ignoriert, `heap_free(0)` ist no-op.
+  Keine Koaleszenz, keine Blockteilung, kein `realloc`.
+- Bestehende Apps/Kernel eingebunden (Größen in `build/manifest.json`).
+
+### Tests
+- Neuer Boot-Test `test_signals_blocking_ipc_and_heap_free` (`tests/test_boot.py`,
+  Boot 19 → **20**; gesamt **179**), drei Boots:
+  - Signale: Shell `kill 1` ([program killed by signal 15]), Fehlerfälle
+    (`kill 99`, `kill 1 0`, `kill 1 32`, `kill`), `killer.gx` mit
+    `sys_kill`-Codes `-11 -14 -14 0 -11`, Kill mit Signal 9, `ps` leer.
+  - Blockierendes IPC: `waiter.gx` blockiert in `sys_recv_wait` (niedriger Priorität
+    wird der Sender nach dem Wecken zuvor fertig), `sender.gx` weckt mit `wake`,
+    Empfänger meldet `waited 4 wake`, danach `after 0`.
+  - Heap: Layout mit Header (24/40 Byte Abstände), Free/Reuse von 16/32/16-Byte-
+    Blöcken, Nullung bei Wiederbenutzung, doppelter Free ignoriert, 64-Byte-Block
+    per `SYS_BRK`-Wachstum, `heap_free(0)`.
+- Bestehende Tests angepasst: Heap-Abstände im Datei-/Heap-Test (`0 8 24`),
+  IPC-Test auf Warteschlange mit 4 Nachrichten (`send -2 -11 -13 4 4 4 4 -12`,
+  `drain 3 true`) und neue `sysinfo`-IPC-Zeile.
+- Gesamt **179 Tests**: vollständig **179/179 bestanden in 237,843 s**
+  (`build/test_results.json`, 20.12.2026T23:15:05Z); Fast-Lauf **177 bestanden,
+  2 übersprungen in 136,919 s** (`build/test_results_fast.json`,
+  20.12.2026T23:11:07Z). Image-SHA256
+  `faf0d3b78991bf33c0b30fc2e5adc0a41a7b0fdf707e516ff76de281d3d78616`; Kernel
+  161.984 B (Code 105.480, Daten 56.464). Benchmarks nach diesen Änderungen nicht
+  neu gemessen (letzte Messung 22:58:03Z auf Build `5680e12b…`).
+- Doku aktualisiert: `ABI_SPECIFICATION.md`, `PROJECT_STATE.md`, `project_state.json`,
+  `NEXT_STEPS.md`, `LIMITATIONS.md`, `USER_GUIDE.md`, `README.md`, `TEST_RESULTS.md`,
+  `BENCHMARKS.md`, `FINAL_REPORT.md`.
+- Grenzen: Signale ohne Handler/Aufschieben/Rechteprüfung; IPC ohne Urheber-PID,
+  feste Tiefe 4; Heap ohne Koaleszenz/Teilung/`realloc`/Größenprüfung; weiterhin keine
+  Threads, kein MLFQ/Fairness, keine MMU/Paging.
+
+## Unveröffentlicht — 20.12.2026 (Prioritäten, Zeitlimits, IPC-Mailboxen, Scheduler-Benchmark)
+
+### Scheduler/Prozesse (`os/proc.gen`)
+- Drei Prioritäten (`SPRIO_HIGH=0`, `SPRIO_NORMAL=1`, `SPRIO_LOW=2`); `proc_schedule`
+  wählt den READY-Prozess mit der kleinsten Stufennummer, Round-Robin innerhalb der
+  Stufe; Quantum 1000/2000/4000 Timer-Ticks (`proc_quantum_for`, Basis `sched_quantum`
+  bleibt 2000). `proc_prio` pro PCB (Standard 1, Reset bei Init/Spawn/Reap).
+- Zeitlimits: `proc_limit`/`proc_quanta`/`proc_timeout`; Timer-IRQ zählt Quanten,
+  bei Erreichen des Limits beendet `proc_mark_timeout` den Prozess mit Exit 124
+  (offene Write-fds werden vorher committet). `proc_mark_exited` setzt das Timeout-Flag
+  zurück. Kernel-Helfer `proc_set_priority`, `proc_set_limit`.
+- IPC: `mb_data` (256 Wörter) und `mb_len` (0 = leer, sonst Länge+1); Syscalls 17
+  `SEND(pid, ptr, words)` und 18 `RECV(ptr, words)`, nicht blockierend, max. 32 Wörter
+  pro Nachricht; Fehler `-11` ungültige/inaktive Ziel-PID, `-12` Mailbox voll, `-13`
+  zu groß bzw. Puffer zu klein (Nachricht bleibt), `-2` Pointer. Reset bei
+  Init/Spawn/Reap.
+- Neue Syscalls 15 `SETPRIO(prio)` (0/1/2, sonst `-1`) und 16 `GETPRIO()`; insgesamt
+  19 Aufrufe (0–18).
+
+### Shell/Stdlib
+- `os/shell.gen`: neue Befehle `prio <pid> <0..2>` und `limit <pid> <n>` (24 Befehle);
+  `ps` mit Spalten `prio` und `limit`; Meldung `[program timed out after N quanta]`;
+  `sysinfo` mit Prioritäts-Quanten und IPC-Zeile; Hilfe erweitert.
+- `lib/std.gen`: `SYS_SETPRIO/GETPRIO/SEND/RECV`, `PRIO_HIGH/NORMAL/LOW`, `sys_setprio`,
+  `sys_getprio`, `sys_send`, `sys_recv`.
+
+### Tests, Benchmarks, Dokumentation
+- Neuer Boot-Test `test_scheduler_priorities_time_limits_and_mailbox_ipc` (Boot 18 → **19**;
+  gesamt **178**): Prioritäten (niedrige Priorität zuerst gespawnt, hohe läuft zuerst:
+  `BBBBAAAA`; `SETPRIO/GETPRIO`-Fehler; `ps`-Spalten; `prio`-Fehlermeldungen),
+  Zeitlimits (`spin.gx` Timeout nach 1 Quantum, `quick.gx` im Limit, `limit`-Fehler),
+  IPC (`send -2 -11 -13 4 -12`, `small -13`, `recv 4 ping`, `empty 0`, `badp -2`).
+- `tools/bench.py`: neuer Abschnitt `scheduler` (2× `spawn fib.gx`, `wait`, `sysinfo`;
+  3 Läufe; liest Context-Switches/Timer-IRQs/Yields aus der Gastschnittstelle).
+- Messung 20.12.2026T22:58:03Z (`build/benchmarks.json`, inkl. GUI): CPU 0,746 M
+  Instruktionen/s; Boot 1,49 s; Scheduler 103 Switches / 100 Timer-IRQs / 1 Yield,
+  Median 5,43 s, 43.575 Zyklen/Switch; `desktop` 26,6 s/Frame, `shapes` 58,0 s/6 Frames;
+  GFS-Host-Write 967,7 MiB/s. Details `BENCHMARKS.md` Abschnitt 10.
+- Tests: vollständig **178/178 bestanden in 193,579 s** (`build/test_results.json`,
+  20.12.2026T22:57:28Z); Fast-Lauf **176 bestanden, 2 übersprungen in 111,187 s**
+  (`build/test_results_fast.json`, 20.12.2026T22:54:14Z). Image-SHA256
+  `5680e12b56a1064d6aa048ce0b8a816292cdc3c9c7e672af3f8bf152a9f87585`; Kernel
+  151.304 B (Code 98.904, Daten 52.360).
+- Doku aktualisiert: `ABI_SPECIFICATION.md`, `PROJECT_STATE.md`, `project_state.json`,
+  `NEXT_STEPS.md`, `LIMITATIONS.md`, `USER_GUIDE.md`, `README.md`, `TEST_RESULTS.md`,
+  `BENCHMARKS.md`, `FINAL_REPORT.md`.
+- Grenzen: kein blockierendes IPC/mehrere Nachrichten, kein Urheber in der Nachricht,
+  keine Signale/Kill, keine Threads, kein MLFQ/Fairness, keine Prioritäts-Vererbung;
+  Prioritäten nur 3 Stufen; Zeitlimit nur in ganzen Quanten; Kernel-Shell kooperativ.
+
+## Unveröffentlicht — 20.12.2026 (Dateisyscalls `OPEN`/`READ`/`CLOSE`/`WRITE`, `BRK`, Heap)
+
+### Syscalls/ABI
+- Neue Syscalls `11 OPEN(path, flags)`, `12 READ(fd, ptr, words)`, `13 CLOSE(fd)`,
+  `14 BRK(addr)`; `WRITE(fd, ptr, words)` unterstützt zusätzlich Datei-fds (`3..6`,
+  Konsole bleibt `fd=1`). Insgesamt 15 Aufrufe (0–14).
+- Pro Prozess 4 Datei-fds (`3..6`), Tabelle `fd_ino/fd_off/fd_mode` (32 Einträge),
+  Pfadkopie aus dem User-Fenster (`io_path`, NUL-terminiert, ≤ 30 Zeichen, jede
+  Adresse geprüft). `OPEN 0` liest Root-/Unterpfade, `OPEN 1` erstellt/trunkiert
+  Root-Dateien (1..23 Zeichen, kein `/`). Max. ein Write-fd global (Write-Puffer
+  `0x80000`, 192.000 B, wiederverwendeter Loader-Staging-Bereich); `WRITE` hängt
+  32-Bit-Wörter an, `CLOSE`/Exit/Fault committen zusammenhängend in GFS1
+  (`proc_file_commit`, `proc_close_all` in `proc_mark_exited`). `READ` liest
+  sektorweise über `secbuf` in geprüfte User-Puffer; EOF liefert 0.
+- Fehlercodes: `-1` unbekannt/ungültiger `BRK`-Bereich, `-2` Pointer/Pfad, `-3` fd,
+  `-4` nicht gefunden, `-5` alle fds belegt, `-6` Flags, `-7` Platz/I/O/Erstellen/
+  Puffer voll, `-8` Verzeichnis, `-9` falscher fd-Modus, `-10` Write-Puffer belegt.
+- Heap: PCB-Felder `proc_heap_start/proc_heap_brk`; Start = erste 16-Byte-Grenze nach
+  dem Image (`USER_VBASE + align16(payload)`), Grenze = User-Trampolin `0x00330000`;
+  `BRK` prüft Bereich/4-Byte-Ausrichtung, Anwachsen nullt neue Bytes. Bei Reap/Init
+  werden fd-Tabelle und Heap-Felder zurückgesetzt.
+
+### Compiler/Stdlib
+- `lib/std.gen`: `SYS_OPEN/SYS_READ/SYS_CLOSE/SYS_BRK`, `OPEN_READ/WRITE`,
+  `sys_open`, `sys_read`, `sys_close`, `sys_brk`, `heap_init`, `heap_alloc`
+  (Bump-Allokator, 8-Byte-Ausrichtung, genullt, kein `free`), `heap_cur/heap_end`.
+
+### Tests und Dokumentation
+- Neuer Boot-Test `test_user_file_syscalls_heap_and_error_codes` in `tests/test_boot.py`
+  (Boot 17 → **18**): Fehlerpfade `-4 -6 -2 -3 -3 -9 0`; 148-Wort-Datei über 2 Blöcke
+  in 128+20 Wörtern geschrieben und in 17-Wort-Stücken gelesen; `-10` bei zweitem
+  Writer; Auto-Commit eines offenen Write-fds beim Exit; zweiter Prozess nach
+  Write-Owner-Reset; Heap-Ausrichtung/Nullung/Wachstum/Grenzen/Regrow-Nullung;
+  Shell-`cat` und Host-`fsck`+Dateibyte-Prüfung.
+- Gesamt **177 Tests**: vollständig **177/177 bestanden in 177,725 s**
+  (`build/test_results.json`, 20.12.2026T22:43:19Z); Fast-Lauf **175 bestanden,
+  2 übersprungen in 97,667 s** (`build/test_results_fast.json`,
+  20.12.2026T22:40:13Z). Image-SHA256
+  `67edd5209d694d078dca3487dfc1dd0f981a3c5f1921a0396f7c3fa08551788a`; Kernel
+  138.992 B (Code 89.856, Daten 49.104). Benchmarks nicht neu gemessen.
+- Doku aktualisiert: `ABI_SPECIFICATION.md`, `PROJECT_STATE.md`, `project_state.json`,
+  `NEXT_STEPS.md`, `LIMITATIONS.md`, `USER_GUIDE.md`, `README.md`, `TEST_RESULTS.md`.
+- Grenzen: kein `free`, kein Paging/Guard, nur ein Writer global, Write-Open nur
+  Root-Dateien, Wortdateien (32 Bit pro Zeichen), keine Dateirechte/Seek/Unlink-
+  Syscalls, Root-Verzeichnis im Boot-Image nach 16 Einträgen voll (bekannt).
+
 ## Unveröffentlicht — 20.12.2026 (User-Mode, Syscall-ABI, Prozessverwaltung, Round-Robin-Scheduler)
 
 ### CPU/ISA
