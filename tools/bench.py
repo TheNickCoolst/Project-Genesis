@@ -12,6 +12,7 @@ from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 import sys
 import time
@@ -211,6 +212,47 @@ def bench_boot(disk: bytes) -> dict:
     return results
 
 
+def bench_scheduler(disk: bytes, repeats: int = 3) -> dict:
+    """Run two spawned fib.gx processes under the round-robin scheduler and
+    read the scheduler counters from the guest's sysinfo output."""
+    script = "spawn fib.gx\nspawn fib.gx\nwait\nsysinfo\nexit\n"
+    runs = []
+    for _ in range(repeats):
+        m = Machine(disk=disk, deterministic=True)
+        m.feed(script)
+
+        def go():
+            m.boot_disk(disk)
+            m.run(80_000_000)
+
+        _, wall = timed(go)
+        out = m.output_text()
+        assert m.exit_code == 0, "scheduler benchmark failed"
+        switches = int(re.search(r"context switches: (\d+)", out).group(1))
+        irqs = int(re.search(r"timer IRQs: (\d+)", out).group(1))
+        yields = int(re.search(r"yields: (\d+)", out).group(1))
+        runs.append({
+            "wall_s": wall, "cycles": m.cycles, "retired": m.retired,
+            "context_switches": switches, "timer_irqs": irqs, "yields": yields,
+            "programs_completed": out.count("[program returned 25]"),
+            "cycles_per_switch": m.cycles / switches if switches else None,
+            "stop": stop_kind(m), "exit_code": m.exit_code,
+        })
+    first = runs[0]
+    return {
+        "script": script,
+        "runs": runs,
+        "median_wall_s": statistics.median(r["wall_s"] for r in runs),
+        "context_switches": first["context_switches"],
+        "timer_irqs": first["timer_irqs"],
+        "yields": first["yields"],
+        "programs_completed": first["programs_completed"],
+        "cycles_per_switch": first["cycles_per_switch"],
+        "quantum_timer_ticks": 2000,
+        "priorities": "0 high (1000), 1 normal (2000), 2 low (4000) ticks",
+    }
+
+
 def bench_gui(disk: bytes) -> dict:
     results = {}
     for app, limit in (("desktop.gx", 60_000_000), ("shapes.gx", 90_000_000)):
@@ -291,6 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         "filesystem_gfs1": bench_fs(),
         "debug_profiler": bench_debug(),
         "boot": bench_boot(disk),
+        "scheduler": bench_scheduler(disk),
     }
     if args.with_gui:
         data["gui"] = bench_gui(disk)
@@ -315,6 +358,11 @@ def main(argv: list[str] | None = None) -> int:
             elif section == "boot":
                 for k, v in value.items():
                     print(f"  {k}: {v['wall_s']:.2f}s, {v['cycles']/1e6:.2f} M cycles, {v['mcycles_per_s']:.2f} M cycles/s")
+            elif section == "scheduler":
+                print(f"  {value['script']!r}: {value['programs_completed']} programs, "
+                      f"{value['context_switches']} switches, {value['timer_irqs']} timer IRQs, "
+                      f"{value['yields']} yields, median {value['median_wall_s']:.3f}s, "
+                      f"cycles/switch={value['cycles_per_switch']:.0f}")
             elif section == "gui":
                 for k, v in value.items():
                     print(f"  {k}: {v['frames']} frames, {v['wall_s']:.1f}s, {v['fps_wall']:.3f} fps, "

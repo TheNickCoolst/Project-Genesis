@@ -8,24 +8,46 @@ maschinenlesbar gespeichert in `build/test_results.json`.
 
 | Kennzahl | Wert |
 |---|---|
-| Tests gesamt | **176** |
-| bestanden | **176** |
+| Tests gesamt | **179** |
+| bestanden | **179** |
 | fehlgeschlagen | 0 |
 | Fehler (Exceptions) | 0 |
 | übersprungen | 0 |
-| Dauer | 323,439 s (Runner inkl. Auto-Rebuild; Summe der Einzeltests 323,433 s; Host-Last schwankt) |
+| Dauer | 217,322 s (Host-Wandzeit) |
 | Modus | vollständig (GUI/3D-Tests eingeschlossen) |
-| Build-Image beim Lauf | 1.310.720 Byte, SHA256 `422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e` |
-| Kernel | 123.232 Byte (Code 74.684, Daten 48.512), Entry `0x00010000` |
-| Zeitstempel | `2026-12-20T13:50:59.798259+00:00` |
+| Build-Image beim Lauf | 1.310.720 Byte, SHA256 `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d` |
+| Kernel | 161.984 Byte (Code 105.480, Daten 56.464), Entry `0x00010000` |
+| Zeitstempel | `2026-12-20T23:39:15.879930+00:00` |
 
 Fast-Lauf: `python3 -m genesis test --fast --json build/test_results_fast.json` →
-**174 bestanden, 0 fehlgeschlagen, 0 Fehler, 2 übersprungen, 176 total in 163,132 s**
+**177 bestanden, 0 fehlgeschlagen, 0 Fehler, 2 übersprungen, 179 total in 136,919 s**
 (GUI/3D-Tests übersprungen; `build/test_results_fast.json`, Zeitstempel
-`2026-12-20T13:55:52.616551+00:00`).
+`2026-12-20T23:35:38.491946+00:00`).
+
+Neu in diesem Lauf (21.12.2026): `test_shell_copy_move_touch_and_multicat` erweitert:
+`wc` (31 Zeichen, 6 Wörter, 3 Zeilen, 128 Byte; fehlende Datei), `tail` (2/0 Zeilen,
+fehlende Datei), `grep -n`/`-c`, `calc` (+, -, *, /, %, Division durch 0, Usage),
+`sleep 5`, `head` (2 Zeilen, 0 Zeilen,
+fehlende Datei), `grep` (Treffer, kein Treffer, Usage), `touch`/`rm` mit mehreren
+Dateien; `IDEAS_500.md` mit 500 Ideen erstellt. Davor (20.12.2026):
+`test_boot.py::TestBootIntegration::
+test_signals_blocking_ipc_and_heap_free` — drei Boots: Signale (Shell-`kill` mit
+Signal 15, Fehlerfälle, App-`sys_kill`-Codes `-11 -14 -14 0 -11`, Kill mit Signal 9,
+`ps` leer), blockierendes IPC (`waiter` blockiert in `sys_recv_wait`, `sender` weckt
+mit `wake`, `waited 4 wake`, `after 0`), Heap-`free` (Header-Abstände 24/40, Reuse
+und Nullung, Doppel-Free ignoriert, 64-Byte-Block per BRK, `heap_free(0)`). Angepasst:
+Heap-Abstände im Datei-/Heap-Test, IPC-Warteschlange mit 4 Nachrichten im
+Scheduler-/IPC-Test. Der vorige neue Test `test_scheduler_priorities_time_limits_
+and_mailbox_ipc` (Prioritäten
+(`prio 1 2`, `BBBBAAAA`-Reihenfolge, `SETPRIO/GETPRIO`-Fehlercodes, `ps`-Spalten
+`prio`/`limit`, `prio`-Fehlerfälle), Zeitlimits (`spin.gx` Timeout nach 1 Quantum mit
+Exit 124, `quick.gx` im Limit, `limit`-Fehlerfälle, `sysinfo`-Zeilen) und IPC-Mailboxen
+(`SEND`/`RECV`-Fehlercodes `-2/-11/-12/-13`, Nachricht `ping`, leere Mailbox). Der
+vorige neue Test `test_user_file_syscalls_heap_and_error_codes` (Dateisyscalls/`brk`/
+Heap) bleibt enthalten.
 
 Ziel aus Abschnitt 33 waren mindestens 1.000 substanzielle Tests „sofern das Budget dies
-erlaubt“. Die 176 Tests sind echt und nicht redundant aufgebläht; die 1.000er-Marke ist
+erlaubt“. Die 179 Tests sind echt und nicht redundant aufgebläht; die 1.000er-Marke ist
 **nicht erreicht** und wird nicht als erreicht dargestellt.
 
 ## Aufschlüsselung nach Modul
@@ -40,10 +62,10 @@ Laufzeiten sind Summen der Einzeltests aus `build/test_results.json` (volle Suit
 | `tests/test_lang.py` | **40** | 15,548 s | Arithmetik/Präzedenz, Kurzschluss, Schleifen, Rekursion, 8-Arg-ABI, Arrays/Globals, Bounds-Traps, Zeiger-Builtins, Stdlib, Optimierung O0–O3 differentiell, 18+ Diagnosefälle, Parameter-Immutabilität, Fuzzing, IR-Backend/CFG/Liveness/Regalloc, 9 feste Feature-Quellen + 24 generierte Programme differentiell O1-Stack vs. O2-IR, Registerdruck-/Call-Clobber-Spills (inkl. Schleifen-Regression Exit 103), Traps, Apps `fib`/`sort`, alle 8 Apps mit IR, Kernel-Boot mit IR; IR-Optimierer (O3), Compound-Ops, 12 Stdlib-Helfer; **neu:** `test_system_builtins_across_backends` (Stack/O2/O3: `csrw`/`csrr`, `fnptr`, `call_ptr`, 5-Argument-`syscall`-Shuffle `a7`/`a0..a3`, CSR-Konstantenvalidierung, Fehlerfälle) |
 | `tests/test_fs.py` | 20 | 0,012 s | Superblock, Datei-/Text-Roundtrip, Verzeichnisse, Löschen/Inode-Reuse, Namen, Wachstum, Voll-Disk, Korruption (Superblock/Inode/Bitmap/Root), Disk-Image-Layout/Extraktion, Truncation, strukturelle fsck-Prüfungen inkl. übergroßer Verzeichnisgröße ohne Hänger |
 | `tests/test_debug.py` | 4 | 0,078 s | Breakpoints/Step/History, Watchpoints, Speicher/Disasm/Stack/State/Backtrace, Opcode-Profil |
-| `tests/test_boot.py` | **17** | 295,219 s | Boot+Shell+Persistenz+fsck, `touch`/`cp`/`mv`/mehrfaches `cat`, Gast-Verzeichnis-Löschen, App-Suite, Bootloader-Fehler (3), Recovery-Shell, Snapshot-Resume, Host-App-Trampolin, Desktop-GUI, 3D-Demo; **neu (20.12.2026):** `test_user_isolation_fault_recovery_and_syscall_abi` (MMIO-/Kernel-RAM-/Illegal-Opcode-Faults nur für die App, Shell bleibt intakt, Syscall-ABI `-1`/`-2`/`-3`/gültiges `WRITE`/`GETPID`/`EXIT`), `test_round_robin_timer_preemption_and_process_table` (zwei User-Apps mit getrennten Globals, Timer-Präemption `ABAB…`, PCB `ps`, `sysinfo`-Zähler inkl. Faults), `test_user_yield_scheduling_and_per_pid_wait` (kooperatives `SYS_YIELD`, `wait PID`, Reap), `test_process_table_limits_seven_user_slots` (7 User-Slots, 8. `spawn` → `process table full`), `test_slot_reuse_zeroes_previous_process_memory` (PID-/Slot-Reuse nach normalem Exit: Restbytes im gesamten geprüften Slotbereich 0, `SCRATCH=0`, eigenes Global bleibt intakt) |
+| `tests/test_boot.py` | **20** | 3 neue Tests (~8,5 s, ~18 s, ~18 s) | Boot+Shell+Persistenz+fsck, `touch`/`cp`/`mv`/mehrfaches `cat`, Gast-Verzeichnis-Löschen, App-Suite, Bootloader-Fehler (3), Recovery-Shell, Snapshot-Resume, Host-App-Trampolin, Desktop-GUI, 3D-Demo; **neu (20.12.2026):** `test_user_isolation_fault_recovery_and_syscall_abi` (MMIO-/Kernel-RAM-/Illegal-Opcode-Faults nur für die App, Shell bleibt intakt, Syscall-ABI `-1`/`-2`/`-3`/gültiges `WRITE`/`GETPID`/`EXIT`), `test_round_robin_timer_preemption_and_process_table` (zwei User-Apps mit getrennten Globals, Timer-Präemption `ABAB…`, PCB `ps`, `sysinfo`-Zähler inkl. Faults), `test_user_yield_scheduling_and_per_pid_wait` (kooperatives `SYS_YIELD`, `wait PID`, Reap), `test_process_table_limits_seven_user_slots` (7 User-Slots, 8. `spawn` → `process table full`), `test_slot_reuse_zeroes_previous_process_memory` (PID-/Slot-Reuse nach normalem Exit: Restbytes im gesamten geprüften Slotbereich 0, `SCRATCH=0`, eigenes Global bleibt intakt) |
 | `tests/test_cli.py` | 9 | 10,998 s | Version/isa-doc, compile/run/info/Fehler, asm/link/disasm/run, debug/profile, `info`-Fälle, `compile --backend`, Linkerfehler ohne Traceback, fehlende Dateien, `profile --json`, Roh-`disasm`, `isa-doc -o`, `mkfs --help`, `test --help/--list`, Manifest-Konsistenz, `bench --help --ir-opt` |
 | `tests/test_runner.py` | 2 | 0,002 s | `summarize_records` (Zähler/Schema/Flags, unexpected success als Fehlschlag, expected failures), fehlgeschlagene Subtests am Elternrecord, `--list` |
-| **Gesamt** | **176** | **323,433 s** (Runner: 323,439 s) | |
+| **Gesamt** | **179** | Summe nicht separat erfasst (Runner 237,843 s) | |
 
 ## Langsame Tests (Host-Wandzeit, voller Lauf 20.12.2026)
 

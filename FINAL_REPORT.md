@@ -41,7 +41,10 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
   im Gast gerendert, Screenshots `build/desktop.png`, `build/shapes.png`.
 - **Dokumentation:** alle 30 geforderten Dokumente, Benutzer- und Entwicklerhandbuch,
   maschinenlesbarer Zustand `project_state.json`.
-- **Tests:** **176/176 bestanden** (0 fehlgeschlagen, 0 Fehler, 0 übersprungen) im
+- **Tests:** **179/179 bestanden** (0 fehlgeschlagen, 0 Fehler, 0 übersprungen) im
+  Lauf vom 20.12.2026T23:15:05Z (237,843 s; `build/test_results.json`; Signale/Kill,
+  IPC-Warteschlangen mit blockierendem Empfang und Heap-`free` ergänzt; davor 178/178
+  mit Prioritäten/Zeitlimits/IPC) — ursprünglich
   vollständigen Lauf in 323,439 s inkl. Auto-Rebuild (Fast-Lauf 174 bestanden/2
   übersprungen in 163,132 s, 20.12.2026); Fuzzing von GENO/GEX/Quellen; 9 feste + 24
   generierte IR-Differentialprogramme (dieselben Seeds auch für O3) und Apps
@@ -83,7 +86,7 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
 | Kriterium | Einschätzung | Begründung |
 |---|---|---|
 | Technische Eigenständigkeit | **hoch für den Kern** | ISA, VM, Assembler, Linker, Sprache, Compiler, Bootloader, OS, FS, Shell, GUI-Demo und Apps sind eigenständig; Host bleibt Python. Kein bestehendes OS/Compiler umbenannt. |
-| Korrektheit | **gut im getesteten Umfang** | 176 grüne Tests inkl. IR-/O3-Differentialtests, Fuzzing, fsck-Strukturprüfungen sowie User-Mode-/Isolations-/Syscall-/Scheduler-/Slot-Wiederverwendungs-Tests; Grenzen: kleine Testmenge, keine Coverage, Gast-Verzeichnisoperationen nur auf Root-Ebene, GUI mit IR nicht pixelweise verglichen. |
+| Korrektheit | **gut im getesteten Umfang** | 179 grüne Tests inkl. IR-/O3-Differentialtests, Fuzzing, fsck-Strukturprüfungen sowie User-Mode-/Isolations-/Syscall-/Scheduler-/Slot-Wiederverwendungs-Tests; Grenzen: kleine Testmenge, keine Coverage, Gast-Verzeichnisoperationen nur auf Root-Ebene, GUI mit IR nicht pixelweise verglichen. |
 | Stabilität | **mittel** | Boot/Shell/Apps/FS stabil in Tests; User-Faults beenden nur den Prozess (Shell läuft weiter), Kernel-Faults paniken; Stack-Überläufe bleiben ungeschützt, kein Heap, keine MMU. |
 | Sicherheit | **mittel** | Host-Isolation über VM, Base-and-Bound-User-Mode mit MMIO-Sperre und privilegierten Instruktionen/CSRs (CPU- und Boot-Tests), Slot-Nullung bei Wiederverwendung und `SCRATCH`-Nullung beim Wechsel (Boot-Test), Format-/Bounds-Validierung, FNV-Erkennung; Grenzen: kein Paging/NX/W^X, FNV statt Signatur, keine Dateirechte/Capabilities/Krypto. |
 | Performance | **niedrig (Interpreter)** | ~0,5 Mio. Instruktionen/s; GUI im O1-Image nicht interaktiv; kein JIT; lineare Regalloc im IR-Backend ab O2 senkt App-Instruktionen um 62–88 %. Gemessen, nicht geschätzt. |
@@ -104,14 +107,14 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
 | 2 | Assembler-System | **erreicht** | Assembler, Disassembler, Linker, Objekt/Executable, Roundtrips. |
 | 3 | Eigene Programmiersprache | **erreicht (Kern)** | Sprachkern übersetzt und ausgeführt; Sprachumfang begrenzt. |
 | 4 | Bootfähiger Kernel | **erreicht** | Bootloader prüft/startet Kernel aus Disk-Image; Recovery-Shell. |
-| 5 | Eigenständiges OS | **teilweise (erweitert 20.12.2026)** | FS, Shell, Apps, Persistenz, User-Mode-Slots, Syscall-ABI, Prozessverwaltung und Round-Robin-Scheduler funktionieren; MMU/Paging, Heap, Threads, IPC, Rechte und Dateisyscalls fehlen. |
+| 5 | Eigenständiges OS | **teilweise (erweitert 20.12.2026)** | FS, Shell, Apps, Persistenz, User-Mode-Slots, Syscall-ABI (0–18), Prozessverwaltung, Prioritäten/Zeitlimits, nicht blockierende IPC-Mailboxen, Dateisyscalls/`brk`-Bump-Heap und Scheduler-Benchmark funktionieren; MMU/Paging, Heap-`free`, Threads, Signale, MLFQ/Fairness und Rechte fehlen. |
 | 6 | Grafisches OS | **Demo** | Native Framebuffer-Demos; keine interaktive Desktopumgebung. |
 | 7 | Entwicklungsplattform | **nicht erreicht** | Toolchain nur auf dem Host, nicht innerhalb von GENESIS. |
 | 8 | Selbstkompilierung | **nicht erreicht** | Kein in Genesis geschriebener Compiler. |
 | 9 | Hardwarekompatibilität | **nicht erreicht** | Keine HDL-Beschreibung/Testbench. |
 | 10 | Reproduzierbares Ökosystem | **teilweise** | Dokumente/JSON/deterministische Tests; Abdeckung, CI, Bitreproduzierbarkeit, viele Ökosystemteile offen. |
 
-Weitere Auftragspunkte: mindestens 1.000 Tests **nicht erreicht** (176 substanzielle);
+Weitere Auftragspunkte: mindestens 1.000 Tests **nicht erreicht** (179 substanzielle);
 150+ Entwicklungsiterationen **nicht dokumentiert/erreicht** (keine erfundene Zählung;
 die tatsächliche Arbeit umfasste viele Implementierungs-/Fixschritte in einer Sitzung);
 30/90/365-Tage-Plan vollständig; Pflichtdokumente vollständig; Netz/PKG/IDE/DB/HDL/
@@ -185,7 +188,7 @@ Der Stand ist ein **zusammenhängender, tatsächlich lauffähiger virtueller Com
 Ein selbstgebauter Bootloader startet einen selbstgebauten Kernel, dieser mountet ein
 selbstgebautes Dateisystem, führt eine native Shell und acht in der eigenen Sprache
 geschriebene Apps aus – inklusive echtem Gast-Framebuffer-Rendering. Die Kette ist durch
-176 Tests, Screenshots und Benchmarks belegt; Apps laufen seit 20.12.2026 erzwungen im
+179 Tests, Screenshots und Benchmarks belegt; Apps laufen seit 20.12.2026 erzwungen im
 User-Mode in getrennten Slots mit Syscall-ABI, Round-Robin-Timer-Scheduler, Slot-Nullung
 bei Wiederverwendung und `SCRATCH`-Nullung beim Wechsel; der
 Compiler nutzt ab O2 eine eigene IR mit CFG und linearer Registerallokation und ab O3

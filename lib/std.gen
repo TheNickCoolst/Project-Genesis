@@ -33,6 +33,31 @@ const SYS_GFX_FLUSH: int = 7;
 const SYS_GFX_INFO: int = 8;
 const SYS_WRITE: int = 9;
 const SYS_TIMER_HI: int = 10;
+const SYS_OPEN: int = 11;
+const SYS_READ: int = 12;
+const SYS_CLOSE: int = 13;
+const SYS_BRK: int = 14;
+const SYS_SETPRIO: int = 15;
+const SYS_GETPRIO: int = 16;
+const SYS_SEND: int = 17;
+const SYS_RECV: int = 18;
+const SYS_KILL: int = 19;
+const SYS_RECV_WAIT: int = 20;
+const SIG_INT: int = 2;
+const SIG_KILL: int = 9;
+const SIG_TERM: int = 15;
+const PRIO_HIGH: int = 0;
+const PRIO_NORMAL: int = 1;
+const PRIO_LOW: int = 2;
+const OPEN_READ: int = 0;
+const OPEN_WRITE: int = 1;
+const FILE_FD_BASE: int = 3;
+const HEAP_ALIGN: int = 8;
+
+var heap_cur: int = 0;
+var heap_end: int = 0;
+var heap_free_head: int = 0;
+const HEAP_HEADER: int = 8;
 
 fn in_user_mode() -> bool {
     return (csrr(CSR_STATUS) & 1) != 0;
@@ -52,6 +77,131 @@ fn sys_getpid() -> int {
 
 fn sys_write(fd: int, buf: ptr, words: int) -> int {
     return syscall(SYS_WRITE, fd, raw(buf), words, 0);
+}
+
+fn sys_open(path: ptr, flags: int) -> int {
+    return syscall(SYS_OPEN, raw(path), flags, 0, 0);
+}
+
+fn sys_read(fd: int, buf: ptr, words: int) -> int {
+    return syscall(SYS_READ, fd, raw(buf), words, 0);
+}
+
+fn sys_close(fd: int) -> int {
+    return syscall(SYS_CLOSE, fd, 0, 0, 0);
+}
+
+fn sys_brk(addr: int) -> int {
+    return syscall(SYS_BRK, addr, 0, 0, 0);
+}
+
+fn sys_setprio(prio: int) -> int {
+    return syscall(SYS_SETPRIO, prio, 0, 0, 0);
+}
+
+fn sys_getprio() -> int {
+    return syscall(SYS_GETPRIO, 0, 0, 0, 0);
+}
+
+fn sys_send(pid: int, buf: ptr, words: int) -> int {
+    return syscall(SYS_SEND, pid, raw(buf), words, 0);
+}
+
+fn sys_recv(buf: ptr, words: int) -> int {
+    return syscall(SYS_RECV, raw(buf), words, 0, 0);
+}
+
+fn sys_recv_wait(buf: ptr, words: int) -> int {
+    return syscall(SYS_RECV_WAIT, raw(buf), words, 0, 0);
+}
+
+fn sys_kill(pid: int, sig: int) -> int {
+    return syscall(SYS_KILL, pid, sig, 0, 0);
+}
+
+// Initialize the process heap (user mode only). Returns the heap start or -1.
+fn heap_init() -> int {
+    let mut base: int = sys_brk(0);
+    if base < 0 {
+        return 0 - 1;
+    }
+    heap_cur = base;
+    heap_end = base;
+    heap_free_head = 0;
+    return base;
+}
+
+// Heap block header: 2 words before the returned pointer: [next_free, size|1]
+// (bit 0 marks a freed block).  Payload is zeroed on every allocation.
+// heap_alloc reuses freed blocks first-fit, else bumps SYS_BRK.
+fn heap_alloc(bytes: int) -> ptr {
+    let mut want_bytes: int = bytes;
+    if want_bytes <= 0 {
+        want_bytes = HEAP_ALIGN;
+    }
+    let mut need: int = (want_bytes + HEAP_ALIGN - 1) & (0 - HEAP_ALIGN);
+    if heap_cur == 0 {
+        if heap_init() < 0 {
+            return as_ptr(0);
+        }
+    }
+    // First-fit search through the free list.
+    let mut prev: int = 0;
+    let mut cur: int = heap_free_head;
+    while cur != 0 {
+        let mut raw_size: int = read32(cur + 4);
+        let mut blk_size: int = raw_size & (0 - 2);
+        let mut next: int = read32(cur);
+        if blk_size >= need {
+            if prev == 0 {
+                heap_free_head = next;
+            } else {
+                write32(prev, next);
+            }
+            write32(cur + 4, blk_size);
+            let mut payload: int = cur + HEAP_HEADER;
+            let mut z: int = payload;
+            let mut left: int = blk_size / 4;
+            while left > 0 {
+                write32(z, 0);
+                z += 4;
+                left -= 1;
+            }
+            return as_ptr(payload);
+        }
+        prev = cur;
+        cur = next;
+    }
+    let mut total: int = HEAP_HEADER + need;
+    if heap_cur + total > heap_end {
+        let mut want: int = heap_cur + total;
+        if sys_brk(want) != want {
+            return as_ptr(0);
+        }
+        heap_end = want;
+    }
+    let mut blk: int = heap_cur;
+    write32(blk, 0);
+    write32(blk + 4, need);
+    heap_cur += total;
+    return as_ptr(blk + HEAP_HEADER);
+}
+
+// Return a block to the free list (double free is ignored via the free bit).
+// Freed blocks are reused by heap_alloc; there is no coalescing.
+fn heap_free(p: ptr) {
+    let mut addr: int = raw(p);
+    if addr == 0 {
+        return;
+    }
+    let mut blk: int = addr - HEAP_HEADER;
+    let mut raw_size: int = read32(blk + 4);
+    if (raw_size & 1) != 0 {
+        return;
+    }
+    write32(blk, heap_free_head);
+    write32(blk + 4, raw_size | 1);
+    heap_free_head = blk;
 }
 
 fn putc(c: int) {

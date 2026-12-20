@@ -8,20 +8,37 @@ ehrliche Grenze des aktuellen Stands (20.12.2026).
 - **Kein Self-Hosting:** Compiler nur in Python (Stage 0/1). Kein Genesis-Compiler,
   keine Bootstrap-Kette, kein Nachweis binärer/semantischer Äquivalenz.
 - **Prozesse/Threads (teilweise):** 8 PIDs (0 Kernel-Shell, 1..7 User), Zustände, PCB,
-  Kontextwechsel, `spawn`/`wait`/`ps`, Round-Robin mit Timer-Präemption (Quantum 2000
-  Timer-Ticks: deterministisch Zyklen, sonst Host-Mikrosekunden) und kooperatives
-  `SYS_YIELD`. **Nicht:** Threads, Prioritäten/MLFQ/Fair/Deadline, FCFS/SJF, Zeitlimits,
-  Ressourcenlimits, IPC, Signale, Kill-Syscall, Suspension/Fortsetzung, Vergleichs-
-  benchmarks der Scheduler-Strategien.
+  Kontextwechsel, `spawn`/`wait`/`ps`, Prioritäts-Round-Robin mit 3 Stufen (0 hoch,
+  1 normal, 2 niedrig; Quantum 1000/2000/4000 Timer-Ticks: deterministisch Zyklen,
+  sonst Host-Mikrosekunden), kooperatives `SYS_YIELD`, Zeitlimits in Timer-Quanten
+  (Shell `limit`, Timeout Exit 124), FIFO-IPC-Warteschlangen (4 Nachrichten à 32
+  Wörter pro Prozess; `SEND`/`RECV` nicht blockierend, `RECV_WAIT` blockierend) und
+  Signale (`KILL(pid, sig)`/Shell `kill`, Signale 1..31, Standardaktion beendet mit
+  Exit `128+sig`; keine Handler, keine Rechteprüfung, nicht aufschiebbar). **Nicht:**
+  Threads, MLFQ/Fair/Deadline, Prioritäts-Vererbung, Urheber-PID in Nachrichten,
+  Signale an Prozessgruppen/Handler, Suspension/Fortsetzung, Ressourcenlimits außer
+  Quanten, Prioritäts-/Zeitlimit-Benchmarks (nur ein Scheduler-Szenario in
+  `BENCHMARKS.md` Abschnitt 10).
 - **Isolation (teilweise):** User-Mode erzwungen, 256-KiB-Slots per Base-and-Bound,
   MMIO-Sperre, getrennte Kernel-/Trap-Stacks, privilegierte Instruktionen/CSRs,
   Fault-Recovery pro Prozess; bei Slot-Wiederverwendung wird der Slot vor der
   Payload-Kopie vollständig genullt, `SCRATCH` wird bei jedem Prozesswechsel genullt.
   **Nicht:** MMU/Paging, Copy-on-Write, NX/W^X, Guard-Pages, keine
-  Dateirechte/Capabilities, kein Heap, keine Thread-Isolation. Kernel-Faults paniken
+  Dateirechte/Capabilities, keine Thread-Isolation. Kernel-Faults paniken
   weiterhin (mit `exit(1)`).
-- **Kein Heap:** Kein `malloc/free`, kein Buddy/Slab/Arena, kein GC, kein Ownership.
-  Dynamische Arrays, Listen, Hashmaps, Sets, Queues (dynamisch), Strings als Typ fehlen.
+- **Dateisyscalls (teilweise, 20.12.2026):** `OPEN`/`READ`/`CLOSE`/`WRITE` für
+  32-Bit-Wortdateien in GFS1 sowie `BRK`; 4 Datei-fds (`3..6`) pro
+  Prozess, nur ein Write-fd global (192.000-B-Puffer, wiederverwendeter Staging-
+  Bereich `0x80000`), Write-`OPEN` nur für Root-Dateien (1..23 Zeichen, kein `/`),
+  Truncate beim Öffnen, Commit bei `CLOSE`/Exit/Fault, keine echten Dateirechte,
+  kein Seek/Append-Modus, kein Rename/Unlink-Syscall, keine Verzeichnis-Syscalls.
+- **Heap (teilweise):** `heap_init`, `heap_alloc`, `heap_free` auf `SYS_BRK`
+  zwischen Image-Ende und User-Trampolin (`0x00330000`); 8-Byte-Header pro Block,
+  First-Fit-Wiederbenutzung freigegebener Blöcke, 8-Byte-Ausrichtung, Nutzdaten bei
+  jeder Zuteilung genullt, doppelter Free wird ignoriert. **Nicht:** Koaleszenz,
+  Blockteilung, Größen-/Überlaufprüfung in `heap_free`, `realloc`, Buddy/Slab/Arena,
+  GC, Ownership, Heap-Schutz, Auslagerung. Dynamische Arrays, Listen, Hashmaps, Sets,
+  Queues (dynamisch), Strings als Typ fehlen weiterhin.
 - **Kein Netzwerk:** Keine virtuelle NIC, Pakete, Sockets, Protokolle, Echo/Chat/HTTP;
   nur Entwurf (`NETWORK_DESIGN.md`).
 - **Keine Paketverwaltung, keine IDE, kein LSP, kein Formatter/Linter, kein
@@ -75,7 +92,7 @@ ehrliche Grenze des aktuellen Stands (20.12.2026).
   generierten Differentialprogramme für O2 und O3 (ein Generator, keine formale
   Semantikreferenz), kein vollständiges Sprach-Compiler-Testkorpus, keine
   Coverage-Messung; GUI-Frames werden mit IR nicht pixelweise gegen Stack verglichen.
-- **Tests:** 176 statt Ziel 1.000; kein Coverage-Feedback-Fuzzing, keine echten
+- **Tests:** 179 statt Ziel 1.000; kein Coverage-Feedback-Fuzzing, keine echten
   Property-Tests, keine Power-Loss-Tests, keine Scheduler-/Netzwerk-/DB-Benchmarks;
   Prozessisolation, Syscall-ABI, Slot-Wiederverwendung und Round-Robin-Scheduling sind
   durch CPU-/Boot-Tests abgedeckt, aber nicht formal verifiziert.

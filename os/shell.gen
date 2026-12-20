@@ -141,6 +141,27 @@ fn print_text_words(ptr_words: ptr, words: int) {
     }
 }
 
+fn text_line_has(base: int, start: int, end: int, pat: ptr, pat_len: int) -> bool {
+    let mut pb: int = raw(pat);
+    let mut i: int = start;
+    while i + pat_len <= end {
+        let mut j: int = 0;
+        let mut ok: bool = true;
+        while j < pat_len {
+            if read32(base + (i + j) * 4) != read32(pb + j * 4) {
+                ok = false;
+                break;
+            }
+            j += 1;
+        }
+        if ok {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
 fn shell_edit(name: ptr) {
     let mut base: int = raw(addr(text_buf));
     let mut total: int = 0;
@@ -197,7 +218,15 @@ fn proc_loader_error(code: int) {
 }
 
 fn shell_report_exit(pid: int) {
-    if proc_fault[pid] != 0 {
+    if proc_timeout[pid] != 0 {
+        puts("[program timed out after ");
+        print_int(proc_limit[pid]);
+        puts(" quanta]\n");
+    } else if proc_signal[pid] != 0 {
+        puts("[program killed by signal ");
+        print_int(proc_signal[pid]);
+        puts("]\n");
+    } else if proc_fault[pid] != 0 {
         puts("[program faulted: cause ");
         print_int(proc_fault[pid] - 1);
         puts(" at pc ");
@@ -265,7 +294,7 @@ fn shell_wait_all() {
 }
 
 fn shell_ps() {
-    puts("pid state    entry       exit switches\n");
+    puts("pid state    entry       exit switches prio limit\n");
     for pid in 0..MAX_PROCS {
         if proc_state[pid] != ST_FREE {
             print_int(pid);
@@ -291,6 +320,10 @@ fn shell_ps() {
             print_int(proc_exit[pid]);
             puts("    ");
             print_int(proc_switches[pid]);
+            puts("    ");
+            print_int(proc_prio[pid]);
+            puts("    ");
+            print_int(proc_limit[pid]);
             println();
         }
     }
@@ -339,8 +372,14 @@ fn shell_execute_line(nwords: int) {
         puts("  echo <text...>       print text\n");
         puts("  ls [path]            list a directory\n");
         puts("  cat <file>...        print one or more text files\n");
+        puts("  wc <file>...         count chars, words, lines and bytes\n");
+        puts("  head <file> [lines]  print the first lines (default 5)\n");
+        puts("  tail <file> [lines]  print the last lines (default 5)\n");
+        puts("  grep [-n|-c] <text> <file>  print lines that contain text\n");
+        puts("  calc <a> <op> <b>    integer arithmetic (+ - * / %)\n");
+        puts("  sleep <ticks>        busy-wait for timer ticks\n");
         puts("  write <file> <text>  create a text file\n");
-        puts("  touch <file>         create an empty file\n");
+        puts("  touch <file>...      create empty files\n");
         puts("  cp <src> <dst>       copy a root file\n");
         puts("  mv <src> <dst>       move a root file\n");
         puts("  edit <file>          line editor (finish with '.')\n");
@@ -351,6 +390,9 @@ fn shell_execute_line(nwords: int) {
         puts("  spawn <file.gx>      start a background process\n");
         puts("  wait [pid]           wait for processes and reap them\n");
         puts("  ps                   list processes (PCB table)\n");
+        puts("  prio <pid> <0..2>    set priority: 0 high, 1 normal, 2 low\n");
+        puts("  limit <pid> <n>      limit process to n timer quanta (0 = none)\n");
+        puts("  kill <pid> [sig]     send signal 1..31 (default 15 = SIGTERM)\n");
         puts("  sh <script>          run a shell script file\n");
         puts("  fsck                 check filesystem integrity\n");
         puts("  history              show recent commands\n");
@@ -393,6 +435,294 @@ fn shell_execute_line(nwords: int) {
         }
         return;
     }
+    if cmd_is("wc") {
+        if arg_count < 2 {
+            usage("wc <file>...");
+            return;
+        }
+        let mut a: int = 1;
+        while a < arg_count {
+            let mut size: int = fs_load_path(arg_ptr(a), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+            if size < 0 {
+                puts("wc: cannot read file\n");
+            } else {
+                let mut base: int = raw(addr(fbuf));
+                let mut words: int = size / 4;
+                let mut chars: int = 0;
+                let mut lines: int = 0;
+                let mut wcount: int = 0;
+                let mut inword: bool = false;
+                let mut i: int = 0;
+                while i < words {
+                    let mut c: int = read32(base + i * 4);
+                    if c == 0 {
+                        break;
+                    }
+                    if c == 10 {
+                        lines += 1;
+                    }
+                    if c == 32 || c == 9 || c == 10 {
+                        inword = false;
+                    } else if !inword {
+                        wcount += 1;
+                        inword = true;
+                    }
+                    chars += 1;
+                    i += 1;
+                }
+                puts(arg_ptr(a));
+                putc(32);
+                print_int(chars);
+                puts(" chars ");
+                print_int(wcount);
+                puts(" words ");
+                print_int(lines);
+                puts(" lines ");
+                print_int(size);
+                puts(" bytes\n");
+            }
+            a += 1;
+        }
+        return;
+    }
+    if cmd_is("head") {
+        if arg_count < 2 {
+            usage("head <file> [lines]");
+            return;
+        }
+        let mut limit: int = 5;
+        if arg_count >= 3 {
+            limit = parse_int(arg_ptr(2));
+            if limit < 0 {
+                limit = 0;
+            }
+        }
+        let mut size: int = fs_load_path(arg_ptr(1), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+        if size < 0 {
+            puts("head: cannot read file\n");
+            return;
+        }
+        let mut base: int = raw(addr(fbuf));
+        let mut words: int = size / 4;
+        let mut i: int = 0;
+        let mut printed: int = 0;
+        let mut last: int = 0;
+        while i < words && printed < limit {
+            let mut c: int = read32(base + i * 4);
+            if c == 0 {
+                break;
+            }
+            putc(c);
+            last = c;
+            if c == 10 {
+                printed += 1;
+            }
+            i += 1;
+        }
+        if last != 0 && last != 10 {
+            println();
+        }
+        return;
+    }
+    if cmd_is("tail") {
+        if arg_count < 2 {
+            usage("tail <file> [lines]");
+            return;
+        }
+        let mut limit: int = 5;
+        if arg_count >= 3 {
+            limit = parse_int(arg_ptr(2));
+            if limit < 0 {
+                limit = 0;
+            }
+        }
+        let mut size: int = fs_load_path(arg_ptr(1), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+        if size < 0 {
+            puts("tail: cannot read file\n");
+            return;
+        }
+        let mut base: int = raw(addr(fbuf));
+        let mut words: int = size / 4;
+        let mut total: int = 0;
+        let mut ti: int = 0;
+        while ti < words {
+            if read32(base + ti * 4) == 0 {
+                break;
+            }
+            total += 1;
+            ti += 1;
+        }
+        if total == 0 || limit == 0 {
+            return;
+        }
+        let mut segs: int = 0;
+        let mut si: int = 0;
+        while si < total {
+            if read32(base + si * 4) == 10 {
+                segs += 1;
+            }
+            si += 1;
+        }
+        if read32(base + (total - 1) * 4) != 10 {
+            segs += 1;
+        }
+        let mut skip: int = segs - limit;
+        if skip < 0 {
+            skip = 0;
+        }
+        let mut seen: int = 0;
+        let mut j: int = 0;
+        while j < total && seen < skip {
+            if read32(base + j * 4) == 10 {
+                seen += 1;
+            }
+            j += 1;
+        }
+        let mut last: int = 0;
+        let mut k: int = j;
+        while k < total {
+            let mut c: int = read32(base + k * 4);
+            putc(c);
+            last = c;
+            k += 1;
+        }
+        if last != 10 {
+            println();
+        }
+        return;
+    }
+    if cmd_is("grep") {
+        if arg_count < 3 {
+            usage("grep [-n|-c] <text> <file>");
+            return;
+        }
+        let mut show_num: bool = false;
+        let mut count_only: bool = false;
+        let mut pi: int = 1;
+        if arg_count >= 4 {
+            if str_eq(arg_ptr(1), "-n") {
+                show_num = true;
+                pi = 2;
+            } else if str_eq(arg_ptr(1), "-c") {
+                count_only = true;
+                pi = 2;
+            }
+        }
+        let mut pat: ptr = arg_ptr(pi);
+        let mut plen: int = str_len(pat);
+        if plen == 0 {
+            usage("grep [-n|-c] <text> <file>");
+            return;
+        }
+        let mut size: int = fs_load_path(arg_ptr(pi + 1), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+        if size < 0 {
+            puts("grep: cannot read file\n");
+            return;
+        }
+        let mut base: int = raw(addr(fbuf));
+        let mut words: int = size / 4;
+        let mut i: int = 0;
+        let mut total: int = 0;
+        let mut hits: int = 0;
+        while i < words {
+            let mut c: int = read32(base + i * 4);
+            if c == 0 {
+                break;
+            }
+            total += 1;
+            i += 1;
+        }
+        let mut line_start: int = 0;
+        let mut line_no: int = 1;
+        let mut li: int = 0;
+        while li <= total {
+            let mut at_end: bool = li == total;
+            let mut is_nl: bool = false;
+            if !at_end {
+                if read32(base + li * 4) == 10 {
+                    is_nl = true;
+                }
+            }
+            if at_end || is_nl {
+                if text_line_has(base, line_start, li, pat, plen) {
+                    hits += 1;
+                    if !count_only {
+                        if show_num {
+                            print_int(line_no);
+                            putc(58);
+                        }
+                        let mut k: int = line_start;
+                        while k < li {
+                            putc(read32(base + k * 4));
+                            k += 1;
+                        }
+                        println();
+                    }
+                }
+                line_start = li + 1;
+                line_no += 1;
+            }
+            li += 1;
+        }
+        if count_only {
+            print_int(hits);
+            println();
+        } else if hits == 0 {
+            puts("grep: no match\n");
+        }
+        return;
+    }
+    if cmd_is("calc") {
+        if arg_count < 4 {
+            usage("calc <a> <op> <b>  (op: + - * / %)");
+            return;
+        }
+        let mut a: int = parse_int(arg_ptr(1));
+        let mut b: int = parse_int(arg_ptr(3));
+        let mut op: ptr = arg_ptr(2);
+        let mut res: int = 0;
+        if str_eq(op, "+") {
+            res = a + b;
+        } else if str_eq(op, "-") {
+            res = a - b;
+        } else if str_eq(op, "*") {
+            res = a * b;
+        } else if str_eq(op, "/") {
+            if b == 0 {
+                puts("calc: division by zero\n");
+                return;
+            }
+            res = a / b;
+        } else if str_eq(op, "%") {
+            if b == 0 {
+                puts("calc: division by zero\n");
+                return;
+            }
+            res = a % b;
+        } else {
+            usage("calc <a> <op> <b>  (op: + - * / %)");
+            return;
+        }
+        print_int(res);
+        println();
+        return;
+    }
+    if cmd_is("sleep") {
+        if arg_count < 2 {
+            usage("sleep <ticks>");
+            return;
+        }
+        let mut n: int = parse_int(arg_ptr(1));
+        if n < 0 {
+            n = 0;
+        }
+        let mut start: int = ticks();
+        let mut now: int = start;
+        while now - start < n {
+            now = ticks();
+        }
+        return;
+    }
     if cmd_is("write") {
         if arg_count < 3 {
             usage("write <file> <text...>");
@@ -413,16 +743,20 @@ fn shell_execute_line(nwords: int) {
     }
     if cmd_is("touch") {
         if arg_count < 2 {
-            usage("touch <file>");
+            usage("touch <file>...");
             return;
         }
-        let mut r: int = fs_create_file(arg_ptr(1), as_ptr(raw(addr(text_buf))), 0);
-        if r == 0 {
-            puts("touch: file exists or failed\n");
-        } else {
-            puts("created ");
-            puts(arg_ptr(1));
-            println();
+        let mut a: int = 1;
+        while a < arg_count {
+            let mut r: int = fs_create_file(arg_ptr(a), as_ptr(raw(addr(text_buf))), 0);
+            if r == 0 {
+                puts("touch: file exists or failed\n");
+            } else {
+                puts("created ");
+                puts(arg_ptr(a));
+                println();
+            }
+            a += 1;
         }
         return;
     }
@@ -477,18 +811,22 @@ fn shell_execute_line(nwords: int) {
     }
     if cmd_is("rm") {
         if arg_count < 2 {
-            usage("rm <file>");
+            usage("rm <file>...");
             return;
         }
-        let mut r: int = fs_delete(arg_ptr(1));
-        if r == 0 {
-            puts("removed ");
-            puts(arg_ptr(1));
-            println();
-        } else if r == 0 - 2 {
-            puts("rm: directory is not empty\n");
-        } else {
-            puts("rm: file not found\n");
+        let mut a: int = 1;
+        while a < arg_count {
+            let mut r: int = fs_delete(arg_ptr(a));
+            if r == 0 {
+                puts("removed ");
+                puts(arg_ptr(a));
+                println();
+            } else if r == 0 - 2 {
+                puts("rm: directory is not empty\n");
+            } else {
+                puts("rm: file not found\n");
+            }
+            a += 1;
         }
         return;
     }
@@ -581,6 +919,63 @@ fn shell_execute_line(nwords: int) {
         shell_ps();
         return;
     }
+    if cmd_is("prio") {
+        if arg_count < 3 {
+            usage("prio <pid> <0..2>");
+            return;
+        }
+        let mut p: int = parse_int(arg_ptr(1));
+        let mut lvl: int = parse_int(arg_ptr(2));
+        if proc_set_priority(p, lvl) != 0 {
+            puts("prio: invalid pid or level (0 high, 1 normal, 2 low)\n");
+        } else {
+            puts("pid ");
+            print_int(p);
+            puts(" priority ");
+            print_int(lvl);
+            println();
+        }
+        return;
+    }
+    if cmd_is("limit") {
+        if arg_count < 3 {
+            usage("limit <pid> <quanta>");
+            return;
+        }
+        let mut p: int = parse_int(arg_ptr(1));
+        let mut q: int = parse_int(arg_ptr(2));
+        if proc_set_limit(p, q) != 0 {
+            puts("limit: invalid pid or quantum count\n");
+        } else {
+            puts("pid ");
+            print_int(p);
+            puts(" time limit ");
+            print_int(q);
+            puts(" quanta\n");
+        }
+        return;
+    }
+    if cmd_is("kill") {
+        if arg_count < 2 {
+            usage("kill <pid> [signal]");
+            return;
+        }
+        let mut p: int = parse_int(arg_ptr(1));
+        let mut sig: int = SIG_TERM;
+        if arg_count >= 3 {
+            sig = parse_int(arg_ptr(2));
+        }
+        if proc_send_signal(p, sig) != 0 {
+            puts("kill: invalid pid or signal (1..31)\n");
+        } else {
+            puts("sent signal ");
+            print_int(sig);
+            puts(" to pid ");
+            print_int(p);
+            println();
+        }
+        return;
+    }
     if cmd_is("sh") {
         if arg_count < 2 {
             usage("sh <script>");
@@ -620,6 +1015,14 @@ fn shell_execute_line(nwords: int) {
         puts("scheduler: round-robin, quantum ");
         print_int(sched_quantum);
         puts(" timer ticks\n");
+        puts("priorities: 0 high (");
+        print_int(proc_quantum_for(PRIO_HIGH));
+        puts("), 1 normal (");
+        print_int(proc_quantum_for(PRIO_NORMAL));
+        puts("), 2 low (");
+        print_int(proc_quantum_for(PRIO_LOW));
+        puts(") ticks; time limit unit: timer quanta\n");
+        puts("ipc: 4 queued messages x 32 words per process (SEND/RECV non-blocking, RECV_WAIT blocking)\n");
         puts("context switches: ");
         print_int(sched_switches);
         puts(", timer IRQs: ");

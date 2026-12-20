@@ -1,33 +1,40 @@
 # BENCHMARKS
 
-Es gibt drei Messstände:
+Es gibt fünf Messstände:
 
-- **20.12.2026** (aktueller Build, User-Mode/Syscall/Scheduler-Änderungen inkl.
-  Review-Härtung: Slot-Nullung bei Wiederverwendung, `SCRATCH`-Nullung beim Wechsel,
-  Timer-Uhrbasis für `TIMECMP`): Image-SHA256
+- **20.12.2026 (aktueller Quellstand, nicht neu gemessen):** nach Signalen/Kill,
+  IPC-Warteschlangen mit blockierendem `RECV_WAIT` und Heap-`free`; Image-SHA256
+  `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d`, Kernel
+  161.984 B = 105.480 B Code + 56.464 B Daten; 179/179 Tests grün. Keine neuen
+  Benchmarks; die Werte unten gelten für den vorherigen Build.
+- **20.12.2026** (Build nach Dateisyscalls/`brk`/Bump-Heap, Prioritäten,
+  Zeitlimits und IPC-Mailboxen; Image-SHA256
+  `5680e12b56a1064d6aa048ce0b8a816292cdc3c9c7e672af3f8bf152a9f87585`, Kernel
+  151.304 B = 98.904 B Code + 52.360 B Daten; 178/178 Tests grün): vollständige
+  Suite ohne GUI-Überspringen neu gemessen (`build/benchmarks.json`,
+  Zeitstempel `2026-12-20T22:58:03Z`), inklusive neuem Scheduler-Abschnitt.
+  Werte in Abschnitt 10; die Abschnitte 1–8 bleiben datierte Vergleichsbasis vom
+  18./19.12.2026. Gilt für Build `5680e12b…`, nicht für den späteren Quellstand.
+- **20.12.2026** (historisch, vor Dateisyscalls/`brk`/Prioritäten/IPC; Image-SHA256
   `422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e`, Kernel
-  123.232 B = 74.684 B Code + 48.512 B Daten; 176/176 Tests grün. Die Benchmarks in
-  den Abschnitten 1–8 wurden nach diesen Änderungen **nicht neu gemessen** und bleiben
-  als datierte Vergleichsbasis vom 18./19.12.2026 gekennzeichnet. Es gibt weiterhin
-  keine Kontextwechsel-/Scheduler-/DB-/Netzwerk-Benchmarks; ein Scheduler existiert
-  seit 20.12.2026, wurde aber nur funktional getestet (Zähler, `ABAB…`-Präemption).
+  123.232 B = 74.684 B Code + 48.512 B Daten; 176/176 Tests grün): Benchmarks in
+  den Abschnitten 1–8 wurden nach diesen Änderungen nicht neu gemessen.
 - **19.12.2026** (historisch, Image-SHA256
   `9b39e509741bcb21218c0f9e58d8832b6c2cd572e3c7da2ff18c9373353f722e`): vollständige
   Suite `build/benchmarks.json`, IR-Vorher/Nachher `build/ir_before.json` und
   `build/ir_after.json` (jeweils O2). Die Abschnitte 1, 2, 4, 6, 7 und 8 sowie das
   Debugger-/Profiler-Profil sind dieser Messstand.
-- **19.12.2026** (aktuell, Image-SHA256
+- **19.12.2026** (Image-SHA256
   `0a84202368165c6a12d871ac5c535be03d9be004617d66d08a1d7d3337c57324`, Kernel 99.188 B
   = 53.776 B Code + 45.380 B Daten, 12 Root-Dateien): Compiler-Messung O0–O3
   (Abschnitt 3, `build/compiler_bench.json`) und O3-vs-O2-Laufzeitmessung
-  (Abschnitt 5, `build/ir_o2.json`, `build/ir_o3.json`). Die vollständige Suite
-  `build/benchmarks.json` wurde nach der Stdlib-/Shell-Erweiterung nicht neu gemessen.
+  (Abschnitt 5, `build/ir_o2.json`, `build/ir_o3.json`).
 
 Es sind **keine** Hochrechnungen auf native Hardware oder andere Hosts; Wandzeiten
 schwanken mit der Host-Last, Instruktions- und Zykluszahlen sind deterministisch.
-Es gibt keinen Vergleich zu einer nativen Baseline (z. B. C), keine Energiemessung,
-keine Kontextwechsel-/Scheduler-Messungen (Scheduler funktional getestet, nicht
-benchmarkiert); DB/Netz sind nicht implementiert.
+Es gibt keinen Vergleich zu einer nativen Baseline (z. B. C), keine Energiemessung;
+DB/Netz sind nicht implementiert. Scheduler-/Kontextwechsel-Messung: Abschnitt 10
+(seit 20.12.2026 vorhanden, ein Szenario mit zwei `fib.gx`).
 
 ## 1. CPU-Interpretation (Host-Wandzeit, Messstand 18.12.2026)
 
@@ -221,10 +228,35 @@ laufen deutlich schneller, sind aber nicht Teil des Boot-Images.
 
 | Bereich | Grund |
 |---|---|
-| Kontextwechsel, Scheduler, Prozess-Start | Scheduler/Prozesse funktional getestet (20.12.2026), aber nicht benchmarkiert; keine Messung vorhanden |
+| Kontextwechsel, Scheduler, Prozess-Start | einfaches Szenario in Abschnitt 10 gemessen (2× `fib.gx`); keine Prioritäts-/MLFQ-/Fairness-/Zeitlimit-Benchmarks |
 | Gast-Dateisystemdurchsatz über MMIO | nicht separat gemessen (nur Host-GFS und Boot) |
 | Datenbank, virtuelle Netzwerkübertragung | nicht implementiert |
 | Host-CPU-/Speicherverbrauch des Python-Prozesses | nicht instrumentiert |
 | Energieverbrauch | nicht messbar/erhoben |
 | Native Vergleichsimplementierung | nicht erstellt |
 | Version-zu-Version-Vergleich außerhalb IR O2/O3 | neben O0–O3-Größen/Compilezeiten, IR O2 vorher/nachher und O3 gegen O2 (Abschnitt 5) keine Laufzeit-Reihe über mehrere Commits; vollständige Suite nicht nach der Stdlib-Erweiterung wiederholt |
+
+## 10. Messstand 20.12.2026 (vollständige Suite, aktueller Build)
+
+Quelle: `build/benchmarks.json`, Zeitstempel `2026-12-20T22:58:03Z`, Image-SHA256
+`5680e12b56a1064d6aa048ce0b8a816292cdc3c9c7e672af3f8bf152a9f87585`, Kernel 151.304 B
+(Code 98.904, Daten 52.360), 178/178 Tests. Host-Wandzeiten schwanken mit der Host-Last;
+Instruktions-/Zykluszahlen sind deterministisch.
+
+| Messung | Wert |
+|---|---|
+| CPU-Interpretation | 0,746 M Instruktionen/s (best), Median 541,1 ms für 400.004 Instruktionen, 1 Zyklus/Instruktion |
+| Boot bis Shell-Exit | 1,49 s, 1,26 M Zyklen, 0,84 M Zyklen/s |
+| Boot + `run fib.gx` | 3,34 s, 2,83 M Zyklen |
+| GFS1 Host-Write / Read | 967,7 MiB/s / 5.555,6 MiB/s (In-Memory, kein Gast-I/O) |
+| Debugger-Profil `fib.gx` | 44.351 Schritte in 0,109 s = 0,41 M Schritte/s |
+| Scheduler: 2× `spawn fib.gx`, `wait`, `sysinfo` | 2 Programme fertig, 103 Context-Switches, 100 Timer-IRQs, 1 Yield, Median 5,43 s, 43.575 Zyklen/Switch (3 Läufe, deterministisch) |
+| GUI `desktop.gx` | 1 Frame, 26,6 s, 0,038 fps, 20,8 M Zyklen |
+| GUI `shapes.gx` | 6 Frames, 58,0 s, 0,103 fps, 39,9 M Zyklen |
+| Compiler-Größen O0/O1-Stack, O2/O3-IR | fib 17.996/17.996/7.292/7.260 B; sort 18.580/18.580/7.764/7.716 B; desktop 35.036/35.036/13.884/13.740 B; shapes 30.520/30.504/12.664/12.568 B |
+
+O3 gegen O2 (Größe, gleicher Lauf): fib −32 B (−0,44 %), sort −48 B (−0,62 %),
+desktop −144 B (−1,04 %), shapes −96 B (−0,76 %). Der Scheduler-Abschnitt nutzt die
+Shell-Befehle `spawn`/`wait`/`sysinfo`; die Zähler kommen aus dem Gast. Keine
+Prioritäts-/Zeitlimit-/MLFQ-Benchmarks; `build/ir_o2.json`/`build/ir_o3.json` wurden
+nicht neu erzeugt.
