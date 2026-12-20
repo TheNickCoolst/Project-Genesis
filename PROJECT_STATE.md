@@ -157,10 +157,17 @@ nichts wurde gepusht.
 - `wc <file>...` (Zeichen, Zeilen, Bytes), `head <file> [lines]` (Standard 5),
   `grep <text> <file>` (Trefferzeilen, sonst `grep: no match`), `rm <file>...` und
   `touch <file>...` mit mehreren Argumenten; Shell-Hilfe 31 Befehle.
-- `IDEAS_500.md`: 500 nummerierte Ideen in 25 Gruppen; 11 davon umgesetzt, der Rest
+- `IDEAS_500.md`: 500 nummerierte Ideen in 25 Gruppen; 12 davon umgesetzt, der Rest
   ist offen.
 - Test `test_shell_copy_move_touch_and_multicat` erweitert; gesamt unverändert 179 Tests.
 - Bekannte Grenze im Test sichtbar: Root-Verzeichnis fasst nur 16 Einträge.
+
+## Automatische PRs (21.12.2026)
+
+- GitHub Actions: `CI` testet jeden PR (Fast-Suite + Manifest), `Auto-merge` merged
+  PRs mit Label `autopr` nach grünem CI. `tools/autopr.sh` öffnet solche PRs.
+- Belege: PR #2 (CI grün, manuell gemerged), PR #3 (CI grün in 4m9s, automatisch
+  gemerged 23:49:46Z), PR #4 (`grep -v`, CI/Auto-Merge siehe GitHub).
 
 ## Offen / nicht implementiert (priorisiert)
 

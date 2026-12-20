@@ -114,7 +114,7 @@ Exit 124). User-Apps haben eine FIFO-IPC-Warteschlange (bis 4 Nachrichten à 32 
 `sys_send`/`sys_recv` nicht blockierend, `sys_recv_wait` blockierend), Signale
 (`sys_kill`/Shell `kill <pid> [sig]`, Signale 1..31, Exit `128+sig`, Meldung
 `[program killed by signal N]`) sowie `sys_setprio`/`sys_getprio`.
-Shell-Werkzeuge: `wc`, `head`, `tail`, `grep [-n|-c]`, `calc`, `sleep <ticks>`,
+Shell-Werkzeuge: `wc`, `head`, `tail`, `grep [-n|-c|-v]`, `calc`, `sleep <ticks>`,
 Mehrfach-Argumente für `rm` und `touch`.
 Der Heap hat `heap_alloc` und `heap_free` (8-Byte-Header, First-Fit-Frei-Liste,
 Nutzbytes werden bei jeder Zuteilung genullt; keine Koaleszenz/`realloc`).

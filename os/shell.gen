@@ -375,7 +375,7 @@ fn shell_execute_line(nwords: int) {
         puts("  wc <file>...         count chars, words, lines and bytes\n");
         puts("  head <file> [lines]  print the first lines (default 5)\n");
         puts("  tail <file> [lines]  print the last lines (default 5)\n");
-        puts("  grep [-n|-c] <text> <file>  print lines that contain text\n");
+        puts("  grep [-n|-c|-v] <text> <file>  print lines that contain text (-v: without)\n");
         puts("  calc <a> <op> <b>    integer arithmetic (+ - * / %)\n");
         puts("  sleep <ticks>        busy-wait for timer ticks\n");
         puts("  write <file> <text>  create a text file\n");
@@ -593,11 +593,12 @@ fn shell_execute_line(nwords: int) {
     }
     if cmd_is("grep") {
         if arg_count < 3 {
-            usage("grep [-n|-c] <text> <file>");
+            usage("grep [-n|-c|-v] <text> <file>");
             return;
         }
         let mut show_num: bool = false;
         let mut count_only: bool = false;
+        let mut invert: bool = false;
         let mut pi: int = 1;
         if arg_count >= 4 {
             if str_eq(arg_ptr(1), "-n") {
@@ -606,12 +607,15 @@ fn shell_execute_line(nwords: int) {
             } else if str_eq(arg_ptr(1), "-c") {
                 count_only = true;
                 pi = 2;
+            } else if str_eq(arg_ptr(1), "-v") {
+                invert = true;
+                pi = 2;
             }
         }
         let mut pat: ptr = arg_ptr(pi);
         let mut plen: int = str_len(pat);
         if plen == 0 {
-            usage("grep [-n|-c] <text> <file>");
+            usage("grep [-n|-c|-v] <text> <file>");
             return;
         }
         let mut size: int = fs_load_path(arg_ptr(pi + 1), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
@@ -644,7 +648,14 @@ fn shell_execute_line(nwords: int) {
                 }
             }
             if at_end || is_nl {
-                if text_line_has(base, line_start, li, pat, plen) {
+                if at_end && line_start == li {
+                    break;
+                }
+                let mut matched: bool = text_line_has(base, line_start, li, pat, plen);
+                if invert {
+                    matched = !matched;
+                }
+                if matched {
                     hits += 1;
                     if !count_only {
                         if show_num {
