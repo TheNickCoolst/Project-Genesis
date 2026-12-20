@@ -527,6 +527,34 @@ fn fs_load_path(path: ptr, dest_addr: int, max_bytes: int) -> int {
     return fs_load_inode(ino, dest_addr, max_bytes);
 }
 
+// Return 1 if a directory has no live entries, 0 if it has live entries,
+// or -1 on I/O error or invalid extent.
+fn dir_is_empty(first: int, count: int) -> int {
+    if count <= 0 {
+        return 1;
+    }
+    if first < DATA_START {
+        return 0 - 1;
+    }
+    let mut loaded: int = 0 - 1;
+    let mut e: int = 0;
+    while e < count {
+        let mut blk: int = first + e / DIR_ENTRIES_PER_BLOCK;
+        if blk != loaded {
+            if blk_read(FS_LBA + blk, addr(secbuf)) != 0 {
+                return 0 - 1;
+            }
+            loaded = blk;
+        }
+        let mut base: int = (e % DIR_ENTRIES_PER_BLOCK) * ENTRY_WORDS;
+        if secbuf[base + 6] != 0 {
+            return 0;
+        }
+        e += 1;
+    }
+    return 1;
+}
+
 // Delete a root-level file or an empty directory. Returns 0, -1 not found, -2 not empty.
 fn fs_delete(name: ptr) -> int {
     let mut ino: int = dir_find(ROOT_INODE, name);
@@ -537,11 +565,17 @@ fn fs_delete(name: ptr) -> int {
     if kind < 0 {
         return 0 - 1;
     }
-    if kind == 2 && cur_inode[1] > 0 {
-        return 0 - 2;
-    }
     let mut first: int = cur_inode[2];
     let mut size: int = cur_inode[1];
+    if kind == 2 {
+        let mut empty: int = dir_is_empty(first, size);
+        if empty < 0 {
+            return 0 - 1;
+        }
+        if empty == 0 {
+            return 0 - 2;
+        }
+    }
     let mut removed: int = dir_remove(ROOT_INODE, name);
     if removed == 0 {
         return 0 - 1;
@@ -551,7 +585,11 @@ fn fs_delete(name: ptr) -> int {
         bm_free_run(first, blocks);
     }
     if kind == 2 && first >= DATA_START {
-        bm_free_run(first, 1);
+        let mut blocks: int = (size + DIR_ENTRIES_PER_BLOCK - 1) / DIR_ENTRIES_PER_BLOCK;
+        if blocks < 1 {
+            blocks = 1;
+        }
+        bm_free_run(first, blocks);
     }
     inode_read(ino);
     for k in 0..8 {

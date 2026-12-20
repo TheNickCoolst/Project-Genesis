@@ -16,7 +16,7 @@ Der Compiler ist in Python geschrieben (Stage 0/1); Self-Hosting ist nicht errei
 - Kommentare: `//` bis Zeilenende und `/* ... */` (nicht verschachtelt; nicht
   geschlossene Blockkommentare sind ein Lexerfehler mit Hinweis).
 - Operatoren: `+ - * / % & | ^ << >> < <= > >= == != && || ! ~` (unär `-`, `!`, `~`),
-  Zuweisungen `= += -= *= /= %=`.
+  Zuweisungen `= += -= *= /= %= &= |= ^= <<= >>=`.
 - Trennzeichen: `( ) { } [ ] ; , : . .. ..=`.
 
 ## Grammatik (Auszug, EBNF)
@@ -38,7 +38,8 @@ if        := "if" expr block ["else" (if | block)]
 while     := "while" expr block
 for       := "for" IDENT "in" expr (".." | "..=") expr block
 return    := "return" [expr] ";"
-assign    := lvalue ("=" | "+=" | "-=" | "*=" | "/=" | "%=") expr
+assign    := lvalue ("=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" |
+             "^=" | "<<=" | ">>=") expr
 lvalue    := IDENT | IDENT "[" expr "]"
 expr      := binary expression with precedence
 primary   := INT | "true" | "false" | STRING | IDENT | call | IDENT "[" expr "]" |
@@ -67,6 +68,9 @@ Schleifenvariable ist eine eigene, mutierbare Kopie pro Schleife.
   Funktionsparameter sind immer unveränderlich (Kopien). Globale `var` sind mutabel.
   `const` ist compilezeitkonstant. Zuweisung an ein Array wird abgelehnt; Elemente eines
   `let mut`-Arrays sind änderbar.
+- **Compound-Zuweisungen:** `+= -= *= /= %= &= |= ^= <<= >>=` sind nur für `int`-Ziele
+  (Variable oder Array-Element) gültig; der Zielausdruck wird einmal ausgewertet.
+  Ein `bool`-Ziel ist ein Typfehler (`compound assignment requires an int target`).
 - **Funktionen:** max. 8 Parameter (ABI `a0..a7`); Rekursion erlaubt; `main` muss
   `fn main() -> int` sein (oder `-> void`? Der Compiler verlangt `fn main() -> int`).
   Alle nicht-`void`-Funktionen müssen auf jedem Pfad `return` liefern (einfache Analyse).
@@ -88,12 +92,31 @@ Schleifenvariable ist eine eigene, mutierbare Kopie pro Schleife.
 | `as_ptr(x: int) -> ptr` | Ganzzahl als Zeiger |
 | `read32(p: int) -> int`, `write32(p: int, v: int)` | 32-Bit-Speicherzugriff (Wort-aligned) |
 | `read8(p: int) -> int`, `write8(p: int, v: int)` | 8-Bit-Speicherzugriff |
-| `exit(code: int) -> void` | beendet die VM mit Code (`exit a0`) |
-| `call_ptr(p: ptr) -> int` | indirekter Aufruf (Shell → App-Entry `fn_main`), Rückgabe in `a0` |
+| `exit(code: int) -> void` | beendet die VM mit Code (`exit a0`); im User-Modus privilegiert (dort `syscall(SYS_EXIT, code, …)` nutzen) |
+| `call_ptr(p: ptr) -> int` | indirekter Aufruf (z. B. `fnptr(fn)`), Rückgabe in `a0` |
 | `trap(code: int) -> void` | löst Breakpoint-Trap aus (Compiler-Fehlerpfad) |
+| `fnptr(fn: Funktion) -> ptr` | Funktionsadresse für `call_ptr`/CSR-Werte (`la a0, fn_NAME`); Ziel muss existieren |
+| `syscall(n: int, a0: int, a1: int, a2: int, a3: int) -> int` | fünf Argumente: `a7`=Nummer, `a0..a3`=Argumente, `syscall 0`, Ergebnis in `a0` (Stack- und IR-Backend) |
+| `csrr(csr: int) -> int` | liest CSR; `csr` muss eine Konstante 0..0xFFFF sein (User: nur `STATUS`, `SCRATCH`, `CYCLE`) |
+| `csrw(csr: int, val: int) -> void` | schreibt CSR; Konstante 0..0xFFFF (User: nur `SCRATCH`) |
+| `trap_return() -> void` | `iret` (nur Kernel-Trap-Handler; im User-Modus privilegiert) |
 
 Array-Indexzugriffe erzeugen Laufzeit-Bounds-Checks: Bei `index >= length` (unsigned
 Vergleich) wird `ebreak 0xBA` ausgelöst (Trap `EXC_BREAKPOINT`, Exit-Code 131).
+
+## Standardbibliothek (`use std;`)
+
+`lib/std.gen` stellt Ein-/Ausgabe, String-, Speicher-, Block- und Mathe-Helfer bereit.
+Zu den älteren Funktionen gehören `putc`, `getc`, `puts`, `println`, `print_int`,
+`print_ln_int`, `print_bool`, `print_hex`, `str_len`, `str_eq`, `str_cmp`, `str_copy`,
+`str_starts`, `mem_zero`, `mem_copy`, `read_line`, `parse_int`, `sort_ints`,
+`search_ints`, `clamp`, `gcd`, `min_int`, `max_int`, `abs_int` sowie Low-Level-Helfer
+(`blk_read`, `blk_write`, `fnv1a`, `ticks`, `random`). Am 19.12.2026 ergänzt wurden: `lcm(a, b)`, `sign_int(x)`, `pow_int(base, exp)`,
+`is_digit(c)`, `is_space(c)`, `str_find(haystack, needle) -> int`,
+`str_contains(haystack, needle) -> bool`, `str_ends(s, suffix) -> bool`,
+`str_index_of_char(s, ch) -> int`, `str_count_char(s, ch) -> int`,
+`print_ln_hex(x)` und `print_ln_bool(b)`. Sie arbeiten auf den 32-Bit-Zeichenwörtern
+bzw. `int`/`bool` und benötigen keine Heap-Allokation.
 
 ## Fehlerbehandlung
 
@@ -106,9 +129,14 @@ Diagnosen mit Datei, Zeile, Spalte, Kategorie (`lexer`, `parser`, `types`, `code
 
 Keine automatische Speicherverwaltung, kein GC, kein Ownership-System. Lokale Variablen
 liegen im Stackframe (`fp`-relativ), globale im Datensegment, String-Literale im
-schreibgeschützten Datensegment. Der Stack wächst nach unten ab `0x3FFFF0`; für Apps
-mit `fn_main`-Entry setzt der Host-Loader `lr` auf ein `exit a0`-Trampolin. In der Shell
-ruft `call_ptr` die App als Funktion auf; die App kehrt mit `ret` in die Shell zurück.
+Datensegment. Der Stack wächst nach unten: Host/Kernel ab `RAM-16` bzw. `0x000FF000`,
+User-Prozesse ab `0x0033FFF0` in ihrem 256-KiB-Slot. Für Host-Läufe mit
+`fn_main`-Entry setzt der Host-Loader `lr` auf ein `exit a0`-Trampolin bei `RAM-4`; im
+Kernel startet die Shell Apps im User-Modus mit `lr` auf das Trampolin bei virtuell
+`0x00330000` (`movi a7,1; syscall 0`). Die App kehrt mit `ret` zurück; der Kernel
+beendet nur den Prozess und die Shell zeigt das Ergebnis. Rohe Zeiger sind im
+User-Modus durch die CPU auf das 256-KiB-Fenster begrenzt; Systemcode (Kernel/Shell)
+läuft ohne Fenster. Details: `ABI_SPECIFICATION.md`, `MEMORY_MODEL.md`.
 
 ## Nebenläufigkeit
 

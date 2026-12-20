@@ -3,10 +3,13 @@
 
 All values are measured on this host at run time; nothing is hardcoded.
 Usage: python3 tools/bench.py [--json build/benchmarks.json] [--with-gui]
+       python3 tools/bench.py --ir-only [--ir-backend auto|stack|ir] [--ir-opt 2|3] [--ir-json DATEI]
 """
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
+import hashlib
 import json
 from pathlib import Path
 import statistics
@@ -77,18 +80,77 @@ def bench_compiler(apps: list[str], levels: tuple[int, ...] = (0, 1, 2, 3)) -> d
             res, wall = timed(lambda: Compiler(opt_level=opt).compile_source(
                 src, f"apps/{name}.gen", load_addr=0x300000, entry_symbol="fn_main"))
             exe = res.executable
+            ir_stats = res.ir_stats
+            regalloc = res.regalloc_stats
             rows.append({
-                "opt": opt, "compile_ms": wall * 1000.0,
+                "opt": opt, "backend": res.backend, "compile_ms": wall * 1000.0,
                 "code_size": exe.code_size, "data_size": exe.data_size,
                 "total_size": len(exe.to_bytes()),
                 "folded": res.opt_stats.folded_expressions,
                 "branches_removed": res.opt_stats.eliminated_branches,
+                "ir_functions": ir_stats.functions if ir_stats else 0,
+                "ir_blocks": ir_stats.blocks if ir_stats else 0,
+                "cfg_edges": ir_stats.cfg_edges if ir_stats else 0,
+                "ir_instructions": ir_stats.instructions if ir_stats else 0,
+                "ir_calls": ir_stats.calls if ir_stats else 0,
+                "virtual_registers": regalloc.virtual_registers if regalloc else 0,
+                "spilled": regalloc.spilled if regalloc else 0,
+                "forced_spills": regalloc.forced_spills if regalloc else 0,
+                "pressure_spills": regalloc.pressure_spills if regalloc else 0,
+                "spill_slots": regalloc.spill_slots if regalloc else 0,
+                "ir_opt": asdict(res.ir_opt_stats) if res.ir_opt_stats else None,
             })
         base = rows[0]
         for row in rows:
             row["size_delta_pct_vs_opt0"] = round((row["total_size"] - base["total_size"]) / base["total_size"] * 100, 2)
         out[name] = rows
     return out
+
+
+def bench_ir_execution(apps: tuple[str, ...] = ("fib", "sort", "desktop", "shapes"),
+                       opt: int = 2, backend: str = "auto",
+                       max_steps: int = 60_000_000) -> dict:
+    """Compile and execute apps on the VM; returns backend and per-app rows.
+
+    Rows add backend, spill and IR-optimizer fields to the historical
+    build/ir_before.json schema; the full-suite build/benchmarks.json does not
+    include this section.
+    """
+    rows = {}
+    for name in apps:
+        path = ROOT / "apps" / f"{name}.gen"
+        src = path.read_text(encoding="utf-8")
+        res, compile_wall = timed(lambda: Compiler(opt_level=opt, backend=backend).compile_source(
+            src, f"apps/{name}.gen", load_addr=0x300000, entry_symbol="fn_main"))
+        exe = res.executable
+        m = Machine(deterministic=True)
+        m.load_executable(exe.to_bytes())
+        def go():
+            m.run(max_steps)
+        _, wall = timed(go)
+        output = m.output if isinstance(m.output, (bytes, bytearray)) else str(m.output).encode("utf-8")
+        rows[name] = {
+            "app": name, "opt": opt, "backend": res.backend,
+            "code_size": exe.code_size, "data_size": exe.data_size,
+            "total_size": len(exe.to_bytes()),
+            "compile_ms": compile_wall * 1000.0,
+            "retired": m.retired, "cycles": m.cycles, "wall_s": wall,
+            "exit": m.exit_code, "stop": stop_kind(m), "fault": m.fault,
+            "frames": m.frame_count,
+            "out_len": len(output),
+            "out_sha256": hashlib.sha256(bytes(output)).hexdigest(),
+            "spilled": res.regalloc_stats.spilled if res.regalloc_stats else 0,
+            "forced_spills": res.regalloc_stats.forced_spills if res.regalloc_stats else 0,
+            "pressure_spills": res.regalloc_stats.pressure_spills if res.regalloc_stats else 0,
+            "ir_opt": asdict(res.ir_opt_stats) if res.ir_opt_stats else None,
+        }
+    result_backend = next(iter(rows.values()))["backend"] if rows else backend
+    return {
+        "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "opt": opt,
+        "backend": result_backend,
+        "rows": rows,
+    }
 
 
 def bench_fs() -> dict:
@@ -189,7 +251,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="GENESIS benchmark suite")
     parser.add_argument("--json", help="write benchmark results as JSON")
     parser.add_argument("--with-gui", action="store_true", help="include long desktop/3D frame benchmarks")
+    parser.add_argument("--ir-only", action="store_true", help="only run the IR/stack app execution benchmark")
+    parser.add_argument("--ir-backend", choices=["auto", "stack", "ir"], default="auto",
+                        help="compiler backend for --ir-only (default: auto -> IR at O2/O3)")
+    parser.add_argument("--ir-opt", type=int, choices=[2, 3], default=2,
+                        help="optimization level for --ir-only (default: 2)")
+    parser.add_argument("--ir-json", help="write IR/stack app execution benchmark JSON")
     args = parser.parse_args(argv)
+
+    if args.ir_only:
+        result = bench_ir_execution(opt=args.ir_opt, backend=args.ir_backend)
+        print("== ir_execution ==")
+        for app, row in result["rows"].items():
+            opt_extra = ""
+            if row["ir_opt"]:
+                opt_extra = f", ir_opt_folded={row['ir_opt']['folded']}, ir_opt_rounds={row['ir_opt']['rounds']}"
+            print(f"  {app} [O{row['opt']} {row['backend']}]: size={row['total_size']} B, retired={row['retired']}, "
+                  f"cycles={row['cycles']}, wall={row['wall_s']:.3f} s, exit={row['exit']}, "
+                  f"stop={row['stop']}, frames={row['frames']}, out_len={row['out_len']}{opt_extra}")
+        if args.ir_json:
+            out = Path(args.ir_json)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+            print(f"wrote {out}")
+        return 0
 
     disk_path = ROOT / "build" / "genesis.img"
     if not disk_path.is_file():
@@ -200,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     data = {
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "host": {"python": sys.version.split()[0], "platform": sys.platform},
-        "build_image_sha256": __import__("hashlib").sha256(disk).hexdigest(),
+        "build_image_sha256": hashlib.sha256(disk).hexdigest(),
         "cpu_interpretation": bench_cpu(),
         "compiler": bench_compiler(["fib", "sort", "desktop", "shapes"]),
         "filesystem_gfs1": bench_fs(),
@@ -219,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
                       f"median {value['median_wall_s']*1000:.1f} ms, steps={value['steps']}")
             elif section == "compiler":
                 for app, rows in value.items():
-                    summary = ", ".join(f"O{r['opt']}: {r['total_size']} B / {r['compile_ms']:.1f} ms" for r in rows)
+                    summary = ", ".join(f"O{r['opt']}[{r['backend']}]: {r['total_size']} B / {r['compile_ms']:.1f} ms" for r in rows)
                     print(f"  {app}: {summary}")
             elif section == "filesystem_gfs1":
                 print(f"  write {value['write_mib_s']:.2f} MiB/s, read {value['read_mib_s']:.2f} MiB/s, "

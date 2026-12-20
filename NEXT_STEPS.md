@@ -1,63 +1,137 @@
 # NÄCHSTE SCHRITTE (priorisierte Aufgabenliste)
 
-Stand: 18.12.2026, nach 138/138 grünen Tests und vollständigem Doku-Satz.
-Diese Liste ist für die unmittelbare Fortsetzung gedacht. Jede Aufgabe nennt
-Ziel, betroffene Dateien, konkrete Schritte und Abnahmekriterien.
+Stand: 20.12.2026, nach 176/176 grünen Tests, abgeschlossener IR-/Regalloc-Aufgabe,
+100-Punkte-Paket (O3-IR-Optimierer, Compound-Ops, Stdlib, Shell, CLI, Tests) und
+umgesetztem User-Mode/Syscall-ABI/Prozess-PCB/Round-Robin-Scheduler. Diese Liste ist
+für die unmittelbare Fortsetzung gedacht. Jede Aufgabe nennt Ziel, betroffene Dateien,
+konkrete Schritte und Abnahmekriterien.
 
-## P1 — Zuerst erledigen
+### 5. User-Mode + Syscalls + Prozess-PCB + Round-Robin-Scheduler — **erledigt 20.12.2026**
+- **Umsetzung:** `genesis/cpu.py` mit User-Fenster (`UBASE`/`USIZE`, 256 KiB),
+  Privilegienprüfung (MMIO/Kernel-RAM/Fenster/CSR/privilegierte Instruktionen),
+  Kontext-Hardware (`CTXPTR`, `KSP`, 16-Wort-Kontextblock) und Timer-IRQ (`TIMECMP`);
+  Builtins `syscall`, `csrr`, `csrw`, `trap_return`, `fnptr` in Sema/Stack-/IR-Codegen;
+  `lib/std.gen`/`lib/gfx.gen`/`apps/monitor.gen` modusabhängig; neues `os/proc.gen`
+  (PCB, Loader, Syscall-Handler, Trap-Handler, Round-Robin-Scheduler, Trampolin);
+  Shell um `spawn`, `wait [pid]`, `ps`, `sysinfo`-Schedulerwerte erweitert.
+  **Review-Nachtrag (20.12.2026):** `proc_zero_slot` nullt jeden wiederverwendeten
+  256-KiB-Slot vor der Payload-Kopie, `SCRATCH` wird bei jedem Prozesswechsel genullt,
+  `TIMECMP = ticks() + quantum` nutzt die CPU-Uhrbasis, Trap-Handler unterscheidet
+  Kernel-/User-Faults am gesicherten vorherigen Modus (Panic mit `EPC`), `sysinfo`
+  zeigt `faults`, Monitor-Stackzeile modusabhängig, RANDOM-Doku korrigiert.
+- **ABI:** `a7`=Nummer, `a0..a3`=Argumente, `a0`=Ergebnis; 0 `YIELD`, 1 `EXIT`,
+  2 `PUTC`, 3 `GETC`, 4 `TICKS`, 5 `RANDOM`, 6 `GETPID`, 7 `GFX_FLUSH`, 8 `GFX_INFO`,
+  9 `WRITE(fd,ptr,words)`, 10 `TIMER_HI`; unbekannt `-1`, schlechter Pointer `-2`,
+  schlechter fd `-3`. Fehlercodes des Loaders −1..−6; max. 7 User-Prozesse.
+- **Scheduler:** Round-Robin, Quantum 2000 Timer-Ticks, Timer-Präemption von User-Prozessen,
+  Shell (PID 0) gibt explizit per `SYS_YIELD` ab; Zähler für Timer-IRQs, Wechsel,
+  Yields, Faults; `ps`/`sysinfo`.
+- **Tests:** 5 CPU-Tests (`TestUserModeContextAndTimer` inkl. Timer-Uhrbasis), 1 Sprachtest
+  (`test_system_builtins_across_backends`), 5 Boot-Tests (Isolation/Fault-Recovery/
+  Syscall-ABI, Timer-Präemption + getrennte Slots, Yield + `wait PID`, 7-Slot-Grenze,
+  Slot-Wiederverwendung/`SCRATCH`-Nullung).
+- **Beleg:** vollständig **176/176 bestanden in 323,439 s** (`build/test_results.json`,
+  20.12.2026); Fast-Lauf **174 bestanden, 2 übersprungen in 163,132 s**
+  (`build/test_results_fast.json`); Image-SHA256
+  `422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e`, Kernel
+  123.232 B (Code 74.684, Daten 48.512).
+- **Offen/Grenzen:** keine Dateisyscalls/`brk`, keine Threads/IPC/Signale, nur
+  Round-Robin (keine Prioritäten/MLFQ/Fair/Deadline, keine Zeitlimits/Benchmarks),
+  keine MMU/Paging/Copy-on-Write, kein NX/W^X/Guard-Page; Slot-Wiederverwendung und
+  `SCRATCH` werden genullt; Kernel-Fault (auch im Trap-Handler) panikt mit `exit(1)`.
 
-### 1. Konkrete nächste Entwicklungsaufgabe: IR + Lineare Registerallokation
-- **Warum:** Profil zeigt 41 % Memory-Opcodes in `fib.gx`; O1–O3 bringen fast nichts;
-  Self-Hosting braucht einen effizienten, sauberen Backend-Kern.
-- **Dateien:** neu `genesis/lang/ir.py`, `genesis/lang/regalloc.py`; ändern
-  `compiler.py`, `codegen.py`, `optimizer.py`; Tests `tests/test_lang.py` erweitern,
-  `tools/bench.py` erweitern; Doku `COMPILER_DESIGN.md`, `BENCHMARKS.md`.
-- **Schritte:**
-  1. 3-Adress-IR (TAC) mit Basisblöcken/CFG aus dem typgeprüften AST erzeugen
-     (nur Integer-/Bool-/Ptr-Skalare, Arrays als Adressrechnung).
-  2. Liveness-Analyse und Linear-Scan-Allokation auf `a0..a7, t0..t2` mit Stack-Spills;
-     Calling-Convention-Tests (8 Argumente, Rekursion, verschachtelte Aufrufe) sichern.
-  3. Peephole (Redundanz `mov`, direkte Immediates), Bounds-Check-Elimination für
-     Konstante/Schleifenindizes mit nachweisbarer Bereichsgrenze.
-  4. Differentialtests: generierte Programme O0 (alter Pfad) vs. O2 (IR-Pfad), Ausgabe/
-     Exit-Code identisch; Benchmarks dynamische Instruktionen + Executable-Größe für
-     `fib`, `sort`, `desktop`, `shapes` vorher/nachher in `BENCHMARKS.md`.
-- **Abnahme:** Alle bisherigen 138 Tests grün + neue IR-/Regalloc-Tests; mindestens
-  20 % weniger dynamische Instruktionen bei `fib` (Ziel messen, nicht vorwegnehmen);
-  kein Test verliert Bounds-/Typdiagnosen.
+## Historische erledigte Aufgaben
 
-### 2. Gast-`fs_delete` für Verzeichnisse korrigieren (TD-08)
-- **Dateien:** `os/fs.gen` (`fs_delete`), `tests/test_boot.py` (Skript um `mkdir`,
-  Datei anlegen, `rm`, `rmdir`/Löschen des Verzeichnisses erweitern), ggf. `os/shell.gen`.
-- **Schritte:** Lebende Verzeichniseinträge zählen (nicht `size > 0`); bei leerem
-  Verzeichnis alle Blöcke freigeben; Größe/Slots konsistent halten; Host-`delete`
-  angleichen; fsck prüfen.
-- **Abnahme:** Boot-Test kann Verzeichnis nach Löschen des Kindes entfernen; `fsck: clean`.
+## P1 — Zuerst erledigen (historie, erledigt)
+
+### 0. 100-Punkte-Paket (O3, Sprache, Shell, Tools) — **erledigt 19.12.2026**
+- **Umsetzung:** `genesis/lang/ir_opt.py` (Falten, Identitäten, lokale Copy-/
+  Konstanten-Propagation, DCE, CFG-Cleanup/Jump-Threading; nur O3, `IROptStats`);
+  Compound-Zuweisungen `&= |= ^= <<= >>=`; 12 neue `std.gen`-Helfer; strukturelle
+  fsck-Prüfungen; CLI-`info` für GFS/Disk-Images, `compile --backend`,
+  `test --list/--no-build/--failfast`; Shell `touch`/`cp`/`mv` und mehrfaches `cat`;
+  neues Testmodul `tests/test_runner.py`; 17 neue Tests insgesamt.
+- **Beleg:** vollständiger Lauf **165/165 bestanden in 129,677 s**
+  (`build/test_results.json`, 19.12.2026); Fast-Lauf **163 bestanden, 2 übersprungen in
+  52,227 s** (`build/test_results_fast.json`); Image-SHA256
+  `0a84202368165c6a12d871ac5c535be03d9be004617d66d08a1d7d3337c57324`, Kernel 99.188 B
+  (Code 53.776, Daten 45.380). Details: `WORK_ITEMS_100.md` (100/100 erledigt).
+- **Grenzen:** O3-Pässe lokal/konservativ, keine CSE/LICM/Inlining/globale Propagation;
+  O3-Benchmark 19.12.2026 gegen O2 nur vier Apps und moderate Gewinne (Größe −0,53 bis
+  −1,05 %, dynamische Instruktionen −0,24 bis −1,44 %); vollständige Suite nicht neu
+  gemessen; `genesis mkfs --help` zeigt die äußere Argparse-Hilfe.
+
+### 1. IR + Lineare Registerallokation — **erledigt 18.12.2026**
+- **Umsetzung:**
+  - `genesis/lang/ir.py`: 3-Adress-TAC mit Basisblöcken/CFG, Liveness, Builder;
+    skalare Locals/Parameter/For-Variablen werden zu virtuellen Registern.
+  - `genesis/lang/regalloc.py`: lineare Scan-Allokation auf `a0..a7,t0` (`t1,t2`
+    Scratch), erzwungene Spills für über Calls lebende Werte, Druck-Spills, sp-relative
+    Spill-Slots, Statistik.
+  - `genesis/lang/ir_codegen.py`: Senkung aller IR-Instruktionen/Terminatoren,
+    Parallel-Moves mit Zyklusbruch über `t1`, Immediate-Peepholes, Fallthrough,
+    Bounds-Check-Elimination für konstante Indizes, Spill-/Frame-Zugriffe.
+  - `genesis/lang/compiler.py`: IR automatisch ab `opt_level >= 2`; Backend-Option
+    `"auto" | "stack" | "ir"` für Differentialtests/Reproduktion; `ir_stats` und
+    `regalloc_stats` im `CompileResult`.
+- **Tests:** `tests/test_lang.py::TestIRBackend` (9 neue Tests, insgesamt 32):
+  Backend-Wahl/Stats, CFG/Liveness, 9 feste Feature-Quellen differentiell (O1 Stack,
+  O2 Stack, O2 IR), Traps, Registerdruck-Spills, Call-Clobber-Spills, 24 generierte
+  Programme differentiell, Apps `fib`/`sort` inkl. ≥ 20 %-Instruktionscheck, alle 8
+  Apps mit IR, Kernel-Boot + App-Aufruf per `call_ptr`. Zusätzlich behoben:
+  uninitialisiertes skalares `let` im Stack-Backend.
+- **Beleg (Messstand 18.12.2026, historisch; aktueller Stand siehe Aufgabe 0):**
+  vollständiger Lauf 148/148 bestanden in 108,377 s (`build/test_results.json`);
+  Fast-Lauf 146 bestanden/2 skipped in 37,906 s (`build/test_results_fast.json`);
+  damalige Image-SHA `9b39e509741bcb21218c0f9e58d8832b6c2cd572e3c7da2ff18c9373353f722e`.
+- **Benchmark (O2 Stack → O2 IR):** `fib` 39.871 → 15.123 dynamische Instruktionen
+  (−62,1 %; Abnahme ≥ 20 % erfüllt), 10.788 → 4.388 B; `sort` −75,6 % Instruktionen;
+  `desktop` −87,6 %; `shapes` −88,4 %. Details: `BENCHMARKS.md` Abschnitt 4,
+  `build/ir_before.json`, `build/ir_after.json`.
+- **Grenzen (Stand 18.12.; teilweise mit Aufgabe 0 erledigt):** O3 hat seit 19.12.2026
+  lokale IR-Pässe (Falten, Identitäten, Copy-/Konstanten-Propagation, DCE,
+  Jump-Threading); offen bleiben CSE/LICM/Inlining, Intervall-Splitting/Coalescing,
+  Bounds-Check-Elimination für dynamische Indizes; Differentialtests stichprobenartig.
+
+### 2. Gast-`fs_delete` für Verzeichnisse korrigieren (TD-08) — **erledigt 18.12.2026**
+- **Umsetzung:** `dir_is_empty` in `os/fs.gen` zählt lebende Einträge; `fs_delete` gibt
+  alle Verzeichnisblöcke frei. `tests/test_boot.py::test_guest_delete_directory_with_deleted_entries`
+  prüft gelöschte Einträge, ein 2-Block-Verzeichnis, gemischte und nicht leere Verzeichnisse, ein leeres Verzeichnis und `fsck: clean`.
+- **Beleg (historisch 18.12.2026):** vollständiger Lauf grün; damalige Image-SHA256
+  `9b39e509741bcb21218c0f9e58d8832b6c2cd572e3c7da2ff18c9373353f722e`; aktueller Stand
+  siehe Aufgabe 0 (Image-SHA `0a842023…`, Stand 19.12.2026).
 
 ### 3. Test Runner: `--fast`-Ergebnisse separat dokumentieren (TD-14/TD-20)
-- **Dateien:** `tools/test_runner.py`, `TEST_RESULTS.md`, evtl. `tests/test_cli.py`.
-- **Schritte:** Lauf `python3 -m genesis test --fast --json build/test_results_fast.json`
-  ausführen, Zahlen in `TEST_RESULTS.md` nachtragen; Test für `genesis test --fast`
-  (Exit-Code, JSON-Felder, skipped=2) ergänzen.
-- **Abnahme:** Fast-Lauf ~136 passed/2 skipped, JSON korrekt.
+- **Status (20.12.2026):** Fast-Lauf wird dokumentiert (`build/test_results_fast.json`,
+  174 bestanden/2 skipped in 163,132 s, in `TEST_RESULTS.md`). `--fast` setzt
+  `GENESIS_FAST_TESTS` nun vor der Discovery (Fehler E-23 behoben);
+  `summarize_records` und `--list` sind in `tests/test_runner.py` getestet;
+  fehlgeschlagene Subtests und unexpected successes werden korrekt gezählt
+  (Review-Fix E-26).
+- **Offen:** Ein CLI-Test, der `genesis test --fast --json` end-to-end aus einem Test
+  heraus startet, existiert weiterhin nicht (würde die Suite rekursiv starten); bei
+  Gelegenheit als separater Smoke-Check ergänzen.
+- **Abnahme:** Fast-Lauf mit `skipped=2` dokumentiert; Runner-Helfer getestet.
 
-### 4. CLI-Fehlerpfade und Tests (TD-25)
-- **Dateien:** `genesis/__main__.py`, `tests/test_cli.py`.
-- **Schritte:** `link`-Fehlerfall (undefiniertes Symbol → Meldung statt Traceback, bereits
-  gepatcht) in `test_cli` abdecken; `genesis info` für Disk-Images mit verständlicher
-  Meldung („use fsck“) statt „unrecognized file format“; Exit-Codes dokumentieren.
-- **Abnahme:** CLI-Tests erweitert und grün.
+### 4. CLI-Fehlerpfade und Tests (TD-25) — **erledigt 19.12.2026**
+- **Dateien:** `genesis/__main__.py`, `tests/test_cli.py`, `USER_GUIDE.md`.
+- **Umsetzung:** Linkerfehler ohne Traceback getestet; `info` erkennt GEX1/GENO1,
+  GFS1- und Disk-Images mit `fsck`-Hinweis und meldet unbekannte Formate/IO-Fehler mit
+  stderr + Exit 1; Review-Fix: Datei-/Format-/Compile-/Link-/Fsck-Fehler in allen
+  Unterbefehlen ohne Traceback, abgeschnittene GFS-Superblöcke bei `info` sauber;
+  `compile --backend` und `test --list/--no-build/--failfast`; Exit-Codes in
+  `USER_GUIDE.md`; Manifest-Konsistenztest. Offen (kosmetisch): `genesis mkfs --help`
+  zeigt die äußere Argparse-Hilfe.
 
 ## P2 — Danach (Reihenfolge aus ROADMAP 30 Tage)
 
-5. **User-Mode + Syscalls + Prozess-PCB** (`os/kernel.gen`, `os/shell.gen`,
-   `lib/std.gen`, neue Tests): getrennter Kernel-/User-Stack, MMIO-Sperre, `ecall`-ABI,
-   App-Start im User-Mode, Rückkehr über Trap; Isolationstests.
-6. **Timer-IRQ + kooperativer/präemptiver Round-Robin-Scheduler:** Kontextwechsel
-   (Bereitschaftsliste, PCB speichern/laden), zwei Apps abwechselnd, Zähler/Benchmark;
-   danach Prioritäten/MLFQ.
+5. **User-Mode + Syscalls + Prozess-PCB + Round-Robin-Scheduler — erledigt 20.12.2026** (siehe oben). **(Nächste Aufgabe: Dateisyscalls/`brk`, Slots nullen, Prioritäten/MLFQ, Zeitlimits.)**
+6. **Timer-IRQ + Round-Robin-Scheduler** — erledigt 20.12.2026 (präemptiv, Quantum 2000,
+   zwei Apps abwechselnd, Zähler in `sysinfo`); offen: Prioritäten/MLFQ, Scheduler-
+   Benchmark.
 7. **Physischer Allokator + Paging + Heap:** Buddy/Bitmap, Seitentabellen, Copy-on-Write,
-   Free-List/Slab, OOM-/Fragmentierungstests; Prozessadressräume.
+   Free-List/Slab, OOM-/Fragmentierungstests; Prozessadressräume, Slots bei Reuse nullen,
+   Guard-Pages/W^X.
 8. **GFS2:** Journal oder COW, Extent-Listen, Power-Loss-Simulation, fsck-Reparatur,
    Zeitstempel/Rechte.
 9. **Sprache/Stdlib:** Structs, Enums, Byte-Strings, dynamische Arrays, Testframework in
@@ -72,20 +146,28 @@ Ziel, betroffene Dateien, konkrete Schritte und Abnahmekriterien.
 14. **Tests ausbauen:** Property-Tests, Coverage-Fuzzing, generative Compiler-
     Differentialtests, Power-Loss, Scheduler-/Netz-/DB-Benchmarks; Ziel 300+ (30 Tage),
     600+ (90 Tage), 1.000+ (365 Tage).
+15. **Compiler weiter ausbauen:** CSE, LICM, Inlining, globale Propagation,
+    Intervall-Splitting/Coalescing, Bounds-Check-Elimination für Schleifenindizes und
+    größere O3-Gewinne (lokale O3-Pässe, O3-Differential-/Snapshot-Tests und der
+    O3-vs-O2-Benchmark vom 19.12.2026 liegen vor; Details `BENCHMARKS.md` Abschnitt 5).
 
 ## P3 — Später
 
-15. Self-Hosting Stage 2–5 mit reproduzierbarem Bootstrap-Nachweis.
-16. Interpreter-Optimierung/JIT, Multicore, FPU/SIMD, GPU-Schnittstelle.
-17. Verilog/SystemVerilog + Testbench + FPGA-Plan, zweite ISA als Portierungstest.
-18. Formale Spezifikationen/Property-Tests/SMT/Modellchecking.
-19. Paketierung/Archiv, frische Build-Umgebung/CI, bitreproduzierbare Builds.
+16. Self-Hosting Stage 2–5 mit reproduzierbarem Bootstrap-Nachweis.
+17. Interpreter-Optimierung/JIT, Multicore, FPU/SIMD, GPU-Schnittstelle.
+18. Verilog/SystemVerilog + Testbench + FPGA-Plan, zweite ISA als Portierungstest.
+19. Formale Spezifikationen/Property-Tests/SMT/Modellchecking.
+20. Paketierung/Archiv, frische Build-Umgebung/CI, bitreproduzierbare Builds.
 
 ## Fortsetzungsanweisung für einen neuen Agenten
 
 1. Lies `PROJECT_STATE.md`, `project_state.json`, `ARCHITECTURE.md`, `LIMITATIONS.md`
    und `NEXT_STEPS.md`.
 2. Prüfe den Arbeitsstand: `git log --oneline -5`, `git status`, `python3 -m genesis test --fast`.
-3. Beginne mit Aufgabe 1 (IR + Regalloc) oder – falls nur wenig Zeit – Aufgabe 2/3.
+3. Aufgabe 0/1/2/4/5 (User-Mode/Syscalls/PCB/Round-Robin) sind erledigt; Aufgabe 3
+   ist teilweise erledigt (Runner-Helfer getestet, End-to-End-`--fast`-CLI-Test offen).
+   Nächste Schritte: Dateisyscalls/`brk`, Slots bei Reuse nullen, Prioritäten/MLFQ,
+   Zeitlimits, danach Paging/Heap (Aufgabe 7).
 4. Halte die Regeln ein: keine erfundenen Ergebnisse, jede Änderung testen, JSON-Berichte
-   aktualisieren, Doku/`project_state.json` nachziehen, sinnvoll committen (nicht pushen).
+   aktualisieren, Doku/`project_state.json` nachziehen; nur committen, wenn der Nutzer
+   es verlangt, nicht pushen.

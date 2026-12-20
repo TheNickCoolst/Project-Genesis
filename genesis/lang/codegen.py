@@ -204,7 +204,10 @@ class CodeGenerator:
                     self.emit(f"j {loop}")
                     self.label(end)
             else:
-                self.gen_expr(stmt.init)
+                if stmt.init is None:
+                    self.emit_li("a0", 0)
+                else:
+                    self.gen_expr(stmt.init)
                 self.store_local("a0", sym)
             return
         if isinstance(stmt, AssignStmt):
@@ -214,7 +217,8 @@ class CodeGenerator:
                 self.pop("t0")
                 self.emit("sw a0, 0(t0)")
             else:
-                op_map = {"+=": "add", "-=": "sub", "*=": "mul", "/=": "div", "%=": "mod"}
+                op_map = {"+=": "add", "-=": "sub", "*=": "mul", "/=": "div", "%=": "mod",
+                          "&=": "and", "|=": "or", "^=": "xor", "<<=": "shl", ">>=": "sar"}
                 self.pop("t0")
                 self.emit("lw t1, 0(t0)")
                 self.push("t0")
@@ -506,6 +510,30 @@ class CodeGenerator:
         if name == "call_ptr":
             self.gen_expr(expr.args[0])
             self.emit("jalr lr, a0, 0")
+            return
+        if name == "fnptr":
+            self.emit(f"la a0, fn_{expr.fn_name}")
+            return
+        if name == "syscall":
+            # ABI: a7 = number, a0..a3 = arguments, return in a0.
+            for arg in expr.args:
+                self.gen_expr(arg)
+                self.push()
+            targets = ("a7", "a0", "a1", "a2", "a3")
+            for index in range(4, -1, -1):
+                self.pop(targets[index])
+            self.emit("syscall 0")
+            return
+        if name == "csrr":
+            self.emit(f"csrr a0, {expr.csr_value}")
+            return
+        if name == "csrw":
+            self.gen_expr(expr.args[1])
+            self.emit(f"csrw {expr.csr_value}, a0")
+            self.emit("movi a0, 0")
+            return
+        if name == "trap_return":
+            self.emit("iret")
             return
         # User-defined function.
         fn = self.info.functions[name]

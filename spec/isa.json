@@ -33,12 +33,17 @@
     "SYS": "bits 31..24 opcode, 23..20 rd/source, 19..16 rs1, 15..0 imm16"
   },
   "csrs": [
-    {"address": "0x100", "name": "STATUS", "description": "bit 0: privilege (0=kernel, 1=user); bit 1: interrupts enabled"},
+    {"address": "0x100", "name": "STATUS", "description": "bit 0: privilege (0=kernel, 1=user); bit 1: interrupts enabled; bits 2/3: saved previous privilege/IE while in a trap"},
     {"address": "0x101", "name": "EPC", "description": "exception program counter"},
     {"address": "0x102", "name": "ECAUSE", "description": "exception cause"},
     {"address": "0x103", "name": "MTVEC", "description": "trap handler address; 0 means host trap"},
-    {"address": "0x104", "name": "SCRATCH", "description": "kernel scratch register"},
-    {"address": "0x105", "name": "CYCLE", "description": "retired instruction counter (read-only)"}
+    {"address": "0x104", "name": "SCRATCH", "description": "scratch register (only CSR writable and readable in user mode)"},
+    {"address": "0x105", "name": "CYCLE", "description": "retired instruction counter (read-only; readable in user mode)"},
+    {"address": "0x106", "name": "UBASE", "description": "physical base of the user window; with USIZE=0 the legacy flat-RAM mode applies (CPU tests only)"},
+    {"address": "0x107", "name": "USIZE", "description": "size in bytes of the user window at virtual 0x00300000; 0 selects legacy flat-RAM mode"},
+    {"address": "0x108", "name": "TIMECMP", "description": "timer compare value in timer ticks; 0 disables; raises exception 12 when STATUS.IE=1 and timer >= TIMECMP"},
+    {"address": "0x109", "name": "KSP", "description": "kernel trap stack pointer loaded on traps when CTXPTR is nonzero"},
+    {"address": "0x10A", "name": "CTXPTR", "description": "physical address of a 16-word context block (a0..a7,t0..t2,fp,sp,lr,pc,status); 0 selects legacy trap mode"}
   ],
   "exceptions": {
     "0": "instruction address misaligned",
@@ -51,12 +56,13 @@
     "7": "store access fault",
     "8": "environment call (SYSCALL)",
     "9": "arithmetic error (division by zero)",
-    "10": "privilege violation (user access to MMIO)",
-    "11": "invalid syscall"
+    "10": "privilege violation (user MMIO/out-of-window access, privileged instruction or CSR)",
+    "11": "invalid syscall (reserved; unknown ABI numbers return -1)",
+    "12": "timer interrupt (STATUS.IE=1 and timer >= TIMECMP)"
   },
   "instructions": [
     {"mnemonic": "nop", "opcode": "0x00", "format": "R", "category": "control", "semantics": "no operation"},
-    {"mnemonic": "halt", "opcode": "0x01", "format": "U", "category": "control", "semantics": "stop the machine; imm20 is the exit status"},
+    {"mnemonic": "halt", "opcode": "0x01", "format": "U", "category": "control", "semantics": "stop the machine; imm20 is the exit status; privileged in user mode"},
     {"mnemonic": "mov", "opcode": "0x02", "format": "R", "category": "transfer", "semantics": "rd = rs1"},
     {"mnemonic": "movi", "opcode": "0x03", "format": "I", "category": "transfer", "imm_kind": "signed", "semantics": "rd = sign_extend(imm16)"},
     {"mnemonic": "movhi", "opcode": "0x04", "format": "I", "category": "transfer", "imm_kind": "unsigned", "semantics": "rd = (imm16 << 16) mod 2^32"},
@@ -102,11 +108,11 @@
     {"mnemonic": "ble", "opcode": "0x47", "format": "B", "category": "branch", "semantics": "branch if signed rs1 <= rs2"},
     {"mnemonic": "jal", "opcode": "0x48", "format": "U", "category": "jump", "semantics": "rd = pc + 4; pc = pc + sext20(imm20)*4"},
     {"mnemonic": "jalr", "opcode": "0x49", "format": "I", "category": "jump", "semantics": "rd = pc + 4; pc = (rs1 + sext(imm16)) & ~3"},
-    {"mnemonic": "syscall", "opcode": "0x60", "format": "SYS", "category": "system", "semantics": "raise environment-call exception with imm16 code"},
-    {"mnemonic": "iret", "opcode": "0x61", "format": "SYS", "category": "system", "semantics": "return from trap: pc = EPC; restore previous privilege"},
-    {"mnemonic": "csrr", "opcode": "0x62", "format": "SYS", "category": "system", "semantics": "rd = CSR[imm16]"},
-    {"mnemonic": "csrw", "opcode": "0x63", "format": "SYS", "category": "system", "semantics": "CSR[imm16] = rd (write source in rd field)"},
-    {"mnemonic": "wfi", "opcode": "0x64", "format": "R", "category": "system", "semantics": "wait for interrupt (yields one host slice)"},
+    {"mnemonic": "syscall", "opcode": "0x60", "format": "SYS", "category": "system", "semantics": "raise environment-call exception (cause 8) with imm16 code; GENESIS-OS ABI uses imm16=0 with a7=number, a0..a3=args"},
+    {"mnemonic": "iret", "opcode": "0x61", "format": "SYS", "category": "system", "semantics": "privileged; return from trap: if CTXPTR != 0 load context block and restore its pc/status, else pc = EPC and restore previous privilege"},
+    {"mnemonic": "csrr", "opcode": "0x62", "format": "SYS", "category": "system", "semantics": "rd = CSR[imm16]; user mode may read STATUS, SCRATCH and CYCLE only"},
+    {"mnemonic": "csrw", "opcode": "0x63", "format": "SYS", "category": "system", "semantics": "CSR[imm16] = rd (write source in rd field); user mode may write SCRATCH only"},
+    {"mnemonic": "wfi", "opcode": "0x64", "format": "R", "category": "system", "semantics": "wait for interrupt hint; no-op in the interpreter; privileged in user mode"},
     {"mnemonic": "ebreak", "opcode": "0x65", "format": "SYS", "category": "system", "semantics": "raise breakpoint exception; imm16 is a diagnostic code"},
     {"mnemonic": "lr.w", "opcode": "0x70", "format": "R", "category": "atomic", "semantics": "load-reserved: rd = mem32[rs1], record reservation on rs1"},
     {"mnemonic": "sc.w", "opcode": "0x71", "format": "R", "category": "atomic", "semantics": "store-conditional: if reservation matches rs1, mem32[rs1] = rs2 and rd = 0; else rd = 1"},
@@ -115,7 +121,7 @@
     {"mnemonic": "amoxor.w", "opcode": "0x74", "format": "R", "category": "atomic", "semantics": "rd = mem32[rs1]; mem32[rs1] = rd ^ rs2"},
     {"mnemonic": "fence", "opcode": "0x75", "format": "R", "category": "system", "semantics": "memory ordering barrier; single-core model makes it a no-op"},
     {"mnemonic": "fence.i", "opcode": "0x76", "format": "R", "category": "system", "semantics": "instruction-cache barrier; a no-op in the interpreter"},
-    {"mnemonic": "exit", "opcode": "0x7E", "format": "SYS", "category": "control", "semantics": "stop the machine with exit status (rd & 255)"},
-    {"mnemonic": "halt", "opcode": "0x7F", "format": "U", "category": "control", "semantics": "stop the machine; imm20 is the exit status"}
+    {"mnemonic": "exit", "opcode": "0x7E", "format": "SYS", "category": "control", "semantics": "stop the machine with exit status (rd & 255); privileged in user mode"},
+    {"mnemonic": "halt", "opcode": "0x7F", "format": "U", "category": "control", "semantics": "stop the machine; imm20 is the exit status; privileged in user mode"}
   ]
 }

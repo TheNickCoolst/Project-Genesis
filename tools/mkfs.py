@@ -330,6 +330,7 @@ class GFSImage:
         if root["kind"] != 2:
             errors.append("root inode is not a directory")
         files = dirs = blocks_used = 0
+        block_owner: dict[int, int] = {}
         for ino in range(1, INODE_COUNT):
             inode = self._read_inode(ino)
             kind, size, first, reserved = inode["kind"], inode["size"], inode["first"], inode["reserved"]
@@ -349,29 +350,58 @@ class GFSImage:
                         errors.append(f"inode {ino}: extent out of range")
                     else:
                         for j in range(blocks):
-                            if not self._bit_test(first + j):
-                                errors.append(f"inode {ino}: block {first + j} not marked used")
+                            blk = first + j
+                            if not self._bit_test(blk):
+                                errors.append(f"inode {ino}: block {blk} not marked used")
+                            if blk in block_owner:
+                                errors.append(f"inode {ino}: block {blk} overlaps inode {block_owner[blk]}")
+                            else:
+                                block_owner[blk] = ino
                         blocks_used += blocks
             else:
                 dirs += 1
                 blocks = (size + ENTRIES_PER_BLOCK - 1) // ENTRIES_PER_BLOCK
+                extent_ok = True
                 if blocks:
                     if first < DATA_START or first + blocks > FS_BLOCKS:
                         errors.append(f"inode {ino}: directory extent out of range")
+                        extent_ok = False
                     else:
                         for j in range(blocks):
-                            if not self._bit_test(first + j):
-                                errors.append(f"inode {ino}: directory block {first + j} not marked used")
+                            blk = first + j
+                            if not self._bit_test(blk):
+                                errors.append(f"inode {ino}: directory block {blk} not marked used")
+                            if blk in block_owner:
+                                errors.append(f"inode {ino}: block {blk} overlaps inode {block_owner[blk]}")
+                            else:
+                                block_owner[blk] = ino
                         blocks_used += blocks
+                if not extent_ok:
+                    continue
+                seen_names: set[str] = set()
                 for e in range(size):
                     block = first + e // ENTRIES_PER_BLOCK
                     base = (e % ENTRIES_PER_BLOCK) * ENTRY_SIZE
+                    if block < 0 or block >= FS_BLOCKS:
+                        errors.append(f"directory inode {ino}: entry block {block} out of range")
+                        continue
                     raw = self._read_block(block)
                     words = list(struct.unpack_from("<8I", raw, base))
                     if words[6] != 0:
-                        child = self._read_inode(words[6])
+                        child_ino = words[6]
+                        name = unpack_name(words)
+                        if name in seen_names:
+                            errors.append(f"directory inode {ino}: duplicate name '{name}'")
+                        else:
+                            seen_names.add(name)
+                        if child_ino <= 0 or child_ino >= INODE_COUNT:
+                            errors.append(f"directory inode {ino}: entry references invalid inode {child_ino}")
+                            continue
+                        child = self._read_inode(child_ino)
                         if child["kind"] == 0:
-                            errors.append(f"directory inode {ino}: entry points to free inode {words[6]}")
+                            errors.append(f"directory inode {ino}: entry points to free inode {child_ino}")
+                        elif words[7] != child["kind"]:
+                            errors.append(f"directory inode {ino}: entry kind {words[7]} does not match inode kind {child['kind']}")
         if not quiet:
             print(f"fsck: files={files} dirs={dirs} blocks={blocks_used} errors={len(errors)}")
             for error in errors[:20]:
@@ -505,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
             disk = build_disk_image(boot, kernel, img)
             Path(args.output).write_bytes(disk)
             print(f"built bootable disk: {args.output} ({len(disk)} bytes, FS at LBA {FS_LBA})")
-    except FsError as exc:
+    except (FsError, OSError) as exc:
         print(f"mkfs error: {exc}", file=sys.stderr)
         return 1
     return 0

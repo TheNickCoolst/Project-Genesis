@@ -70,6 +70,8 @@ EXC_STORE_FAULT = 7
 EXC_SYSCALL = 8
 EXC_ARITHMETIC = 9
 EXC_PRIVILEGE = 10
+EXC_INVALID_SYSCALL = 11
+EXC_TIMER = 12
 
 CSR_STATUS = 0x100
 CSR_EPC = 0x101
@@ -77,6 +79,19 @@ CSR_ECAUSE = 0x102
 CSR_MTVEC = 0x103
 CSR_SCRATCH = 0x104
 CSR_CYCLE = 0x105
+CSR_UBASE = 0x106
+CSR_USIZE = 0x107
+CSR_TIMECMP = 0x108
+CSR_KSP = 0x109
+CSR_CTXPTR = 0x10A
+
+# Base-and-bound user window.  The guest kernel sets UBASE to the physical
+# slot and USIZE to the window size before returning to user mode; user
+# virtual addresses [USER_VIRTUAL_BASE, USER_VIRTUAL_BASE + USIZE) map to
+# [UBASE, UBASE + USIZE).  USIZE == 0 keeps the legacy flat-RAM behaviour used
+# by small CPU tests that only toggle the privilege bit.
+USER_VIRTUAL_BASE = 0x00300000
+BOOT_STACK_TOP = 0x000FF000
 
 DEFAULT_LOAD_ADDR = 0x10000
 
@@ -121,6 +136,11 @@ class Machine:
             CSR_ECAUSE: 0,
             CSR_MTVEC: 0,
             CSR_SCRATCH: 0,
+            CSR_UBASE: 0,
+            CSR_USIZE: 0,
+            CSR_TIMECMP: 0,
+            CSR_KSP: 0,
+            CSR_CTXPTR: 0,
         }
         self.halted = False
         self.exit_code: int | None = None
@@ -210,11 +230,12 @@ class Machine:
         self.ram[boot_addr:boot_addr + SECTOR_SIZE] = self.disk[:SECTOR_SIZE]
         self.pc = boot_addr
         self.regs = [0] * 16
-        self.regs[13] = self.ram_size - 16
+        self.regs[13] = BOOT_STACK_TOP
         self.halted = False
         self.exit_code = None
         self.fault = None
-        self.csr[CSR_STATUS] = 0
+        for addr in list(self.csr):
+            self.csr[addr] = 0
 
     def feed(self, data: str | bytes | Iterable[int]) -> None:
         if isinstance(data, str):
@@ -281,10 +302,34 @@ class Machine:
     # ------------------------------------------------------------------
     # Memory and MMIO
     # ------------------------------------------------------------------
-    def _check_priv(self, addr: int, write: bool) -> None:
-        if self.csr[CSR_STATUS] & 1:  # user mode
-            if MMIO_BASE <= addr < MMIO_BASE + 0x100000 or FB_BASE <= addr < FB_BASE + FB_BYTES:
-                raise Trap(EXC_PRIVILEGE, f"user access to device address {addr:#010x}")
+    def _map_access(self, addr: int, width: int, kind: str) -> int:
+        """Virtual address check/translation for RAM accesses.
+
+        In user mode device registers (MMIO) are privileged; the framebuffer is
+        a shared user-writable output surface.  When the user window is active,
+        RAM addresses must lie inside it and are relocated to the process slot.
+        """
+        addr &= MASK32
+        if not (self.csr[CSR_STATUS] & 1):
+            return addr
+        if MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+            raise Trap(EXC_PRIVILEGE, f"user access to device address {addr:#010x}")
+        if FB_BASE <= addr and addr + width <= FB_BASE + FB_BYTES:
+            return addr
+        size = self.csr[CSR_USIZE]
+        if size == 0:
+            # Legacy mode for tiny privilege-bit tests (no process window).
+            return addr
+        base = self.csr[CSR_UBASE]
+        if addr < USER_VIRTUAL_BASE or addr + width > USER_VIRTUAL_BASE + size:
+            raise Trap(EXC_PRIVILEGE,
+                       f"user {kind} outside user window at {addr:#010x}")
+        if base + size > self.ram_size:
+            raise Trap(EXC_PRIVILEGE, "user window lies outside RAM")
+        phys = base + (addr - USER_VIRTUAL_BASE)
+        if phys + width > self.ram_size:
+            raise Trap(EXC_PRIVILEGE, f"user {kind} maps outside RAM at {addr:#010x}")
+        return phys
 
     def _timer_value(self) -> int:
         if self.deterministic:
@@ -377,8 +422,7 @@ class Machine:
             self.disk[host_off:host_off + byte_count] = self.ram[addr:addr + byte_count]
 
     def read_u8(self, addr: int) -> int:
-        addr &= MASK32
-        self._check_priv(addr, False)
+        addr = self._map_access(addr, 1, "load")
         if addr < self.ram_size:
             return self.ram[addr]
         if FB_BASE <= addr < FB_BASE + FB_BYTES:
@@ -391,7 +435,7 @@ class Machine:
         addr &= MASK32
         if addr & 1:
             raise Trap(EXC_LOAD_MISALIGNED, f"misaligned halfword load at {addr:#010x}")
-        self._check_priv(addr, False)
+        addr = self._map_access(addr, 2, "load")
         if addr + 2 <= self.ram_size:
             return self.ram[addr] | (self.ram[addr + 1] << 8)
         if FB_BASE <= addr and addr + 2 <= FB_BASE + FB_BYTES:
@@ -405,7 +449,7 @@ class Machine:
         addr &= MASK32
         if addr & 3:
             raise Trap(EXC_LOAD_MISALIGNED, f"misaligned word load at {addr:#010x}")
-        self._check_priv(addr, False)
+        addr = self._map_access(addr, 4, "load")
         if addr + 4 <= self.ram_size:
             return struct.unpack_from("<I", self.ram, addr)[0]
         if FB_BASE <= addr and addr + 4 <= FB_BASE + FB_BYTES:
@@ -415,8 +459,7 @@ class Machine:
         raise Trap(EXC_LOAD_FAULT, f"load fault at {addr:#010x}")
 
     def write_u8(self, addr: int, value: int) -> None:
-        addr &= MASK32
-        self._check_priv(addr, True)
+        addr = self._map_access(addr, 1, "store")
         if addr < self.ram_size:
             self.ram[addr] = value & 0xFF
             return
@@ -432,7 +475,7 @@ class Machine:
         addr &= MASK32
         if addr & 1:
             raise Trap(EXC_STORE_MISALIGNED, f"misaligned halfword store at {addr:#010x}")
-        self._check_priv(addr, True)
+        addr = self._map_access(addr, 2, "store")
         if addr + 2 <= self.ram_size:
             self.ram[addr:addr + 2] = struct.pack("<H", value & 0xFFFF)
             return
@@ -449,7 +492,7 @@ class Machine:
         addr &= MASK32
         if addr & 3:
             raise Trap(EXC_STORE_MISALIGNED, f"misaligned word store at {addr:#010x}")
-        self._check_priv(addr, True)
+        addr = self._map_access(addr, 4, "store")
         if addr + 4 <= self.ram_size:
             struct.pack_into("<I", self.ram, addr, value & MASK32)
             return
@@ -464,6 +507,7 @@ class Machine:
     def _fetch(self, addr: int) -> int:
         if addr & 3:
             raise Trap(EXC_PC_MISALIGNED, f"misaligned PC {addr:#010x}")
+        addr = self._map_access(addr, 4, "fetch")
         if addr + 4 > self.ram_size:
             raise Trap(EXC_FETCH_FAULT, f"instruction fetch outside RAM at {addr:#010x}")
         return struct.unpack_from("<I", self.ram, addr)[0]
@@ -471,6 +515,34 @@ class Machine:
     # ------------------------------------------------------------------
     # Traps and CSRs
     # ------------------------------------------------------------------
+    def _save_context(self, ctx: int, fault_pc: int, old_status: int) -> bool:
+        """Write the trapping process context to a 16-word block in RAM."""
+        ctx &= MASK32
+        if ctx == 0 or (ctx & 3) or ctx + 64 > self.ram_size:
+            return False
+        regs = self.regs
+        # a0..a7, t0..t2, fp, sp, lr, pc, status
+        words = [regs[i] & MASK32 for i in range(1, 12)] + [
+            regs[12] & MASK32, regs[13] & MASK32, regs[14] & MASK32,
+            fault_pc & MASK32, old_status & 3,
+        ]
+        for i, word in enumerate(words):
+            struct.pack_into("<I", self.ram, ctx + i * 4, word & MASK32)
+        return True
+
+    def _load_context(self, ctx: int) -> bool:
+        ctx &= MASK32
+        if ctx == 0 or (ctx & 3) or ctx + 64 > self.ram_size:
+            return False
+        words = [struct.unpack_from("<I", self.ram, ctx + i * 4)[0] for i in range(16)]
+        self.regs = [0] * 16
+        for i in range(14):
+            self.regs[i + 1] = words[i]
+        self.pc = words[14] & MASK32
+        self.csr[CSR_STATUS] = words[15] & 3
+        self.reservation_addr = None
+        return True
+
     def _enter_trap(self, fault_pc: int, cause: int, message: str = "") -> None:
         self.csr[CSR_EPC] = fault_pc & MASK32
         self.csr[CSR_ECAUSE] = cause & MASK32
@@ -482,12 +554,29 @@ class Machine:
             self.exit_code = 128 + (cause & 0x7F)
             self.stop_reason = StopReason("fault", message, fault_pc, cause)
             return
+        ctx = self.csr[CSR_CTXPTR]
+        if ctx:
+            if not self._save_context(ctx, fault_pc, old_status):
+                self.halted = True
+                self.fault = {"cause": cause, "message": "invalid trap context pointer",
+                              "pc": fault_pc}
+                self.exit_code = 128 + (cause & 0x7F)
+                self.stop_reason = StopReason("fault", "invalid trap context pointer", fault_pc, cause)
+                return
+            # Kernel trap handler always runs on its own stack with fresh GPRs.
+            # A trap invalidates any pending LR/SC reservation.
+            self.regs = [0] * 16
+            self.regs[13] = self.csr[CSR_KSP] & MASK32
+            self.reservation_addr = None
         prev_mode = old_status & 1
-        # kernel mode, interrupts disabled, previous privilege saved in bit 2
-        self.csr[CSR_STATUS] = (prev_mode << 2)
+        prev_ie = (old_status >> 1) & 1
+        # kernel mode, interrupts disabled; previous privilege/IE saved in bits 2/3
+        self.csr[CSR_STATUS] = (prev_mode << 2) | (prev_ie << 3)
         self.pc = vector & ~3
 
     def _csr_read(self, addr: int) -> int:
+        if (self.csr[CSR_STATUS] & 1) and addr not in (CSR_STATUS, CSR_SCRATCH, CSR_CYCLE):
+            raise Trap(EXC_PRIVILEGE, f"user CSR read from {addr:#x}")
         if addr == CSR_CYCLE:
             return self.retired & MASK32
         return self.csr.get(addr, 0) & MASK32
@@ -498,6 +587,14 @@ class Machine:
         if addr == CSR_CYCLE:
             return
         self.csr[addr] = value & MASK32
+
+    def _timer_pending(self) -> bool:
+        if not (self.csr[CSR_STATUS] & 2):
+            return False
+        compare = self.csr[CSR_TIMECMP]
+        if compare == 0:
+            return False
+        return self._timer_value() >= compare
 
     # ------------------------------------------------------------------
     # Execution
@@ -519,6 +616,9 @@ class Machine:
             return False
         self.waiting_for_input = False
         pc = self.pc & MASK32
+        if self._timer_pending():
+            self._enter_trap(pc, EXC_TIMER, "timer interrupt")
+            return not self.halted
         try:
             word = self._fetch(pc)
         except Trap as trap:
@@ -556,6 +656,8 @@ class Machine:
         reg = lambda index: self._reg(index, pc)
         setr = self._set_reg
 
+        if (self.csr[CSR_STATUS] & 1) and op in (0x01, 0x61, 0x64, 0x7E, 0x7F):
+            raise Trap(EXC_PRIVILEGE, f"privileged instruction {op:#04x} in user mode")
         if op == 0x00:  # nop
             return
         if op == 0x01:  # halt
@@ -693,8 +795,11 @@ class Machine:
         if op == 0x60:  # syscall
             raise Trap(EXC_SYSCALL, f"syscall {imm16u}", imm16u)
         if op == 0x61:  # iret
+            ctx = self.csr[CSR_CTXPTR]
+            if ctx and self._load_context(ctx):
+                return
             old = self.csr[CSR_STATUS]
-            self.csr[CSR_STATUS] = ((old >> 2) & 1) | (old & ~7)
+            self.csr[CSR_STATUS] = ((old >> 2) & 1) | (((old >> 3) & 1) << 1)
             self.pc = self.csr[CSR_EPC] & MASK32
             return
         if op == 0x62:  # csrr: rd, csr

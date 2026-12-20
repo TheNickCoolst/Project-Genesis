@@ -35,10 +35,10 @@ GFS1-Blocknummern sind relativ zum GFS-Start (Block 0 = LBA 512).
 | 2 | block_size | 512 |
 | 3 | total_blocks | 2048 |
 | 4 | inode_count | 128 |
-| 5 | root_inode | 1 |
-| 6 | inode_table_start | 1 |
-| 7 | bitmap_start | 9 |
-| 8 | data_start | 16 |
+| 5 | inode_table_start | 1 |
+| 6 | bitmap_block | 9 |
+| 7 | data_start | 16 |
+| 8 | root_inode | 1 |
 | 9 | checksum | Summe der Wörter 0..8 modulo 2^32 |
 
 ## Inode (32 Byte, 4 Wörter genutzt)
@@ -47,7 +47,7 @@ GFS1-Blocknummern sind relativ zum GFS-Start (Block 0 = LBA 512).
 |---|---|---|
 | 0 | kind | 0 = frei, 1 = Datei, 2 = Verzeichnis |
 | 1 | size | Datei: Länge in Byte; Verzeichnis: Anzahl Eintragsplätze (inkl. Lücken) |
-| 2 | first | erste Datenblocknummer (bei leerer Datei 0; Verzeichnis hat einen Datenblock) |
+| 2 | first | erste Datenblocknummer (bei leerer Datei oder leerem Verzeichnis 0; nicht leeres Verzeichnis hat Datenblöcke) |
 | 3 | reserved | 0 |
 | 4 | checksum | `(kind + size + first + reserved) & 0xFFFFFFFF` |
 | 5..7 | – | ungenutzt/Null |
@@ -68,9 +68,9 @@ Ein Verzeichnisblock enthält 16 Einträge (`ENTRIES_PER_BLOCK = 16`). Verzeichn
 kontiguierlich; wächst ein Verzeichnis über 16 Einträge hinaus, muss der unmittelbar
 folgende Block frei sein und wird angehängt. Lücken durch gelöschte Einträge bleiben
 erhalten und werden bei neuen Einträgen wiederverwendet. Die Root-Belegung im
-Ausgangs-Image: 12 Einträge (Platz für 4 weitere in Block 1; danach ist eine
-Erweiterung nur möglich, wenn Block 2 frei ist – im gebauten Image belegt, daher
-schlägt ein 17. Root-Eintrag fehl).
+Ausgangs-Image: 12 Einträge in FS-Block 17 (4 freie Slots). Ein 17. Eintrag bräuchte
+den Folgeblock 18, der im gebauten Image durch Dateidaten belegt ist, und schlägt
+deshalb fehl.
 
 ## Blockallokation
 
@@ -133,10 +133,8 @@ nicht mountbarem Dateisystem.
 - Root-Verzeichnis kann im ausgelieferten Image nicht über 16 Einträge wachsen, weil
   der Folgeblock belegt ist; generell ist Verzeichniswachstum nur bei freiem Folgeblock
   möglich.
-- Verzeichnisgröße zählt Slots inklusive Lücken. Gast-`fs_delete` prüft `size > 0`
-  (nicht lebende Einträge): Ein Verzeichnis mit gelöschten Einträgen kann im Gast
-  deshalb nicht entfernt werden. Das Host-Werkzeug zählt lebende Einträge und
-  unterstützt das Löschen.
-- Gast-`fs_delete` gibt bei Verzeichnissen nur einen Block frei (Host gibt alle Blöcke frei).
+- Verzeichnisgröße zählt Slots inklusive Lücken. Gast-`fs_delete` zählt lebende
+  Einträge (nicht `size > 0`) und gibt alle Verzeichnisblöcke frei; Host und Gast
+  unterstützen das Löschen von Verzeichnissen mit gelöschten Einträgen.
 - Kontiguierliche Allokation führt zu externer Fragmentierung; kein Defragmentierer.
 - Keine Partitions-/Multi-Mount-Unterstützung; genau ein GFS1-Volume pro Disk.

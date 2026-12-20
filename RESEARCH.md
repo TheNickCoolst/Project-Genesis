@@ -16,7 +16,7 @@ Projekts vermessen; Aussagen zu x86, ARM, RISC-V usw. sind allgemeine Lehrbuchke
 | PowerPC | RISC, 32/64 | 32 Bit fest, viele Opcodes | bedingte Register, Server/Embedded | komplexes Bedingungsmodell | nicht übernommen |
 | WebAssembly | Stack-/Register-VM, 32/64 | variabel (LEB128) | sandboxbar, portabel, deterministisch | Stack-Bytecode, Host-Abhängigkeit, SIMD/Threads komplex | Sicherheits-/Portabilitätsidee, aber Register-ISA gewählt |
 | JVM | Stack-VM, 32/64 | variabel (Bytecode) | Portabilität, GC, JIT | Stack-Overhead, große Laufzeit, Verifikation nötig | zeigt Stack-VM-Nachteile für kleinen Compiler |
-| LLVM IR | SSA-IR, 32/64 | typisiert | mächtige Optimierungen, viele Backends | sehr großer Baukasten, Lernkurve | als Vorbild für spätere IR, nicht implementiert |
+| LLVM IR | SSA-IR, 32/64 | typisiert | mächtige Optimierungen, viele Backends | sehr großer Baukasten, Lernkurve | Vorbild; GENESIS hat eine eigene einfache 3-Adress-TAC-IR (nicht SSA) |
 
 **Entscheidung GENESIS:** 32-Bit-RISC-Registerarchitektur, feste 32-Bit-Breite,
 Little Endian, 16 Register, Load/Store, 8-Bit-Opcode. Sie ist in wenigen hundert Zeilen
@@ -33,8 +33,8 @@ die Abwägung ist analytisch (siehe `FAILED_APPROACHES.md`).
   16-Bit-Offset (Bits 23..16), was die Reichweite gegenüber RISC-V (12 Bit) verdoppelt,
   aber eine Sonderbehandlung im Encoder/Decoder/Assembler verlangt (dokumentiert,
   getestet). Diese Designentscheidung war ein bewusster Kompromiss.
-- **Loads/Stores mit 12-Bit-Offset:** Standard-R-Format mit `rs1` als Basis, `rs2` als
-  Datenregister und 12-Bit-Offset; Assembler-Syntax `lw rd, imm(rs1)`.
+- **Loads/Stores mit 16-Bit-Offset:** I-Format mit `rs1` als Basis, `rd` als Ziel
+  bzw. Quelle und 16-Bit-signed-Immediate; Assembler-Syntax `lw rd, imm(rs1)`.
 - **Keine Delay Slots:** Compiler und Interpreter bleiben einfach, keine Pseudo-No-Ops.
 - **Division durch 0:** Trap statt undefiniertem Wert; `INT_MIN/-1` definiert.
 - **Exit/Halt getrennt:** `exit rd` (Programm-Rückgabewert) und `halt imm20`
@@ -54,12 +54,14 @@ die Abwägung ist analytisch (siehe `FAILED_APPROACHES.md`).
 | Mikrokernel | L4, seL4, MINIX 3 | Isolation, kleine TCB, Wiederstart von Diensten | IPC-Overhead, Komplexität der Dienste | als Zielarchitektur geplant, nicht umgesetzt |
 | Hybrid/Modular | Windows NT, macOS/XNU | Kompromiss, Treiber im User-Mode möglich | mehr Mechanismen | verworfen für Prototyp |
 | Capability-basiert | seL4, Genode | feingranulare Rechte, Least Privilege | Rechteverwaltung, Aufruf-Overhead | geplant (Capabilities für Dateien/MMIO) |
-| Unikernel | MirageOS, IncludeOS | kleine Angriffsfläche, einfaches Booten, keine Kontextwechsel | keine Isolation zwischen Apps, keine Mehrprozessfähigkeit | **gewählt für Meilenstein 5/6** |
+| Unikernel | MirageOS, IncludeOS | kleine Angriffsfläche, einfaches Booten | klassisch keine Isolation zwischen Apps | **gewählt für Meilenstein 5/6**; seit 20.12.2026 User-Mode-Slots, Kontextwechsel und Round-Robin nachgerüstet |
 | Plan 9 / Unix | Plan 9, xv6 | alles ist Datei, einfache Namen, klare ABI | andere Ziele (Netz, Verteilung) | Ideen für Namespaces/Dateischnittstellen später |
 
 **Konsequenz:** Der aktuelle Kernel erfüllt Meilenstein 4 vollständig und Meilenstein 5
-nur teilweise (Dateisystem/Shell/Apps ja, Prozesse/Scheduler/Isolation nein). Der
-nächste große Schritt ist ein Microkernel-fähiger Kern mit User-Mode und Nachrichten-IPC.
+nur teilweise (Dateisystem/Shell/Apps, Prozess-PCB, User-Mode-Slots, Syscall-ABI und
+Round-Robin-Scheduler ja; MMU/Paging, Threads, IPC, Rechte und Vergleichsmessungen nein).
+Der nächste große Schritt ist Paging/Heap bzw. ein Microkernel-fähiger Kern mit
+Nachrichten-IPC.
 
 ## 4. Programmiersprachen und Typsysteme
 
@@ -89,25 +91,38 @@ Sprache integriert; sie bleiben Hypothesen (siehe `HYPOTHESES.md`).
 |---|---|---|---|
 | Stack + statische Daten | O(1), kein Allokator, keine Fragmentierung | perfekt für Unikernel/kleine Apps | **implementiert** |
 | Manueller Heap (Free-List, Buddy, Slab, Arena) | Flexibilität, Fragmentierung, Fehlerquellen | nötig für dynamische Daten | nicht implementiert |
-| Paging + MMU | Isolation, Schutz, Copy-on-Write | Voraussetzung für Prozesse | nicht implementiert |
+| Paging + MMU | Isolation, Schutz, Copy-on-Write | Voraussetzung für dynamische Prozessadressräume | nicht implementiert; stattdessen Base-and-Bound-Slots (7 × 256 KiB) |
 | Garbage Collection | automatische Freigabe | Komfort, Laufzeit/Overhead | verworfen für Systemsprache, nicht implementiert |
 | Ownership/Borrowing (Rust-artig) | statische Speichersicherheit | hohe Compilerkomplexität | nicht implementiert |
 
 ## 6. Compiler- und Optimierungsforschung
 
 - **IR-Wahl:** Stack-IR, TAC, SSA, CFG, High-/Low-Level-IR wurden verglichen;
-  GENESIS nutzt derzeit **keine IR** (AST → Assembly), was die Implementation klein
-  hält, aber Optimierungen begrenzt. SSA/CFG-IR ist der geplante nächste Schritt.
-- **Optimierungen:** Constant Folding, Constant Propagation, Branch Elimination,
-  Algebraic Identities und Dead Statements sind im AST-Optimizer ab O1 aktiv;
-  Messungen zeigen auf den Apps kaum Größenänderung (siehe `BENCHMARKS.md`).
-  DCE, CSE, Copy Propagation, Inlining, TCO, Loop Unrolling, LICM, Strength Reduction,
-  Peephole, Escape Analysis, Register Allocation, Scheduling, PGO, LTO und
-  Bounds-Check-Elimination sind **nicht implementiert**.
-- **Registerallokation:** nicht vorhanden; der Codegen nutzt `a0`/Stack. Das ist
-  langsam, aber korrekt und deterministisch.
-- **Differentialtesting:** O0 vs. O2/O3 auf Testprogrammen (Ausgabe/Exit-Code gleich)
-  vorhanden; kein flächendeckendes generatives Differentialtesting.
+  GENESIS nutzt seit 18.12.2026 ab O2 eine **3-Adress-TAC-IR mit Basisblöcken/CFG und
+  Liveness** (nicht SSA); O0/O1 nutzen weiter den Stack-Backend-Pfad. Die IR hält die
+  Implementation klein, erlaubt aber erste Peepholes und Spill-/Bounds-Optimierungen.
+  SSA, CSE und LICM bleiben offen; lokale IR-Pässe (Falten, Identitäten, Copy-/
+  Konstanten-Propagation, DCE, Jump-Threading) laufen seit 19.12.2026 bei O3.
+- **Optimierungen:** Constant Folding und Algebraic Identities sind im AST-Optimizer
+  ab O1 aktiv, Constant Branch Elimination ab O2 (O1/Stack); Constant Propagation und
+  Dead-Statement-Entfernung im AST-Optimizer sind nicht implementiert. Allein ändern
+  sie auf den Apps kaum die Größe (aktuell nur `shapes` −32 B). Ab O2 senkt
+  das IR-Backend die Größe gegenüber O0 um 58,4–60,7 % und die dynamischen
+  Instruktionen gegenüber Stack O2 um 62–88 % (historisch, `BENCHMARKS.md`
+  Abschnitt 4). Bei O3 kommen lokale Copy-/Konstanten-Propagation und
+  liveness-basierte DCE im IR hinzu; gegen O2 misst der Benchmark vom 19.12.2026
+  0,53–1,05 % kleinere Executables und 0,24–1,44 % weniger dynamische Instruktionen
+  (`BENCHMARKS.md` Abschnitt 5). CSE, LICM, Inlining, TCO,
+  Loop Unrolling, Strength Reduction, Scheduling, Escape Analysis, PGO, LTO
+  und Bounds-Check-Elimination für dynamische Indizes sind **nicht implementiert**;
+  Bounds-Check-Elimination existiert nur für konstante Indizes.
+- **Registerallokation:** lineare Scan-Allokation auf `a0..a7,t0` mit `t1,t2` als Scratch,
+  erzwungenen Spills über Calls und Druck-Spills, implementiert für das IR-Backend ab O2.
+  Kein Coalescing/Splitting, keine SSA-Allokation; der Stack-Pfad nutzt weiter `a0`/Stack.
+- **Differentialtesting:** 9 feste Feature-Quellen gegen O1 Stack/O2 Stack/O2 IR,
+  24 generierte Programme O1 Stack vs. O2 IR und mit denselben Seeds auch gegen
+  O3 IR, Apps `fib`/`sort` differentiell (Ausgabe/Exit-Code, bei `sort` Timer-Zeile
+  normalisiert); weiterhin keine formale Semantikreferenz und kein Coverage-Feedback.
 
 ## 7. Determinismus, Virtualisierung, Sicherheit
 
@@ -116,7 +131,9 @@ Sprache integriert; sie bleiben Hypothesen (siehe `HYPOTHESES.md`).
 - Interpretation ist einfach und portabel, aber langsam (≈ 0,5 Mio. Instruktionen/s;
   Dispatch-Optimierung, Decode-Cache, Block-/JIT-Kompilierung sind nicht implementiert).
 - Isolation Host/Gast: nur über die begrenzte Python-VM (RAM/VRAM/MMIO/Disk-Bytearray);
-  innerhalb des Gasts keine Isolation.
+  innerhalb des Gasts seit 20.12.2026 Base-and-Bound-Prozessisolation mit User-Mode,
+  MMIO-Sperre und Fault-Recovery pro App (keine MMU, keine Dateirechte;
+  Slot-Wiederverwendung wird vollständig genullt, `SCRATCH` beim Prozesswechsel).
 - Formale Verifikation: keine Beweise; nur Property-/Fuzz-/Unit-Tests. Dijkstra/Hoare
   und CompCert/seL4 zeigen den Weg für spätere formale Kerne (siehe `SOURCES.md`).
 
@@ -128,19 +145,19 @@ Sprache integriert; sie bleiben Hypothesen (siehe `HYPOTHESES.md`).
 | 2 | Stack- vs. Registerarchitektur | **analytisch:** Register gewählt; kein Stack-Prototyp vermessen. |
 | 3 | Instruktionen für kleinere Programme | **offen:** nur konstatiert, dass 16-Bit-Immediates/`li`-Expansion Größe sparen; keine systematische Studie. |
 | 4 | Effiziente Interpretation | **gemessen:** aktueller Interpreter ≈ 0,46–0,56 Mio. Zyklen/s; Dispatch-Cache/JIT nicht umgesetzt. |
-| 5 | Größter Nutzen eigener Optimierungen | **teilweise gemessen:** AST-Folding zählt 37–59 Ausdrücke, ändert App-Größe aber kaum (nur shapes −16 B). |
-| 6 | Robustes OS mit wenig Speicher | **teilweise:** kleiner Kernel (91 KB) robust gegen FS-Fehler (Recovery-Shell); keine Prozessisolation. |
+| 5 | Größter Nutzen eigener Optimierungen | **gemessen:** AST-Folding allein ändert fast nichts (aktuell nur shapes −32 B); IR-Backend + lineare Regalloc ab O2 senkt Größe −58,4 bis −60,7 % (gegen O0) und dynamische Instruktionen −62 bis −88 % (gegen Stack O2, 18.12.2026: `fib` 39.871 → 15.123). O3-IR-Pässe senken gegenüber O2 am 19.12.2026 Größe −0,53 bis −1,05 % und dynamische Instruktionen −0,24 bis −1,44 % (vier Apps, `BENCHMARKS.md` Abschnitt 5). |
+| 6 | Robustes OS mit wenig Speicher | **teilweise:** kleiner Kernel (O1 rund 122 KB) robust gegen FS-Fehler (Recovery-Shell); Prozessisolation über Base-and-Bound-Slots, Fault-Recovery pro App und vollständige Slot-Nullung bei Wiederverwendung; aber keine MMU/Paging. |
 | 7 | Speicherstrategie für kleine VMs | **belegt für Prototyp:** Stack/statisch reicht für Apps; Heap/Paging offen. |
 | 8 | Seiteneffekte beim Kompilieren prüfen | **nicht implementiert**, Hypothese H8. |
 | 9 | Sprachfeatures gegen Fehler | **teilweise:** strikte Typen, Immutabilität, Bounds-Checks; Wirkung nicht in Studien gemessen. |
 | 10 | Reproduzierbares Bootstrapping | **offen:** Stage 0/1; deterministische Kompilierung nicht als Bit-Identität nachgewiesen. |
-| 11 | Scheduler für gemischte Lasten | **nicht untersucht:** kein Scheduler implementiert. |
+| 11 | Scheduler für gemischte Lasten | **teilweise:** präemptiver Round-Robin-Scheduler (Quantum 2000 Timer-Ticks, kooperatives `SYS_YIELD`, 7 User-Slots) implementiert und mit zwei Apps (`ABAB…`) sowie PCB-/Zählerwerten getestet; keine Prioritäten/MLFQ/Fair/Deadline, keine Vergleichsmessung. |
 | 12 | Dateisystem gegen Schreibabbruch | **nicht belegt:** keine Journaling/COW; nur Korruptionserkennung. |
 | 13 | Dynamische Rekompilierung | **nicht implementiert**, keine Messung. |
-| 14 | Optimierungen zur Instruktionsreduktion | **offen:** nur AST-Folding/Branch-Elimination; Wirkung auf dynamische Instruktionen nicht gemessen. |
-| 15 | Compiler erkennt eigene Optimierungsfehler | **nicht implementiert:** Differentialtest O0/O2 als Ansatz. |
+| 14 | Optimierungen zur Instruktionsreduktion | **gemessen:** IR-Backend O2 vs. Stack O2 reduziert dynamische Instruktionen um 62–88 % (18.12.2026, `BENCHMARKS.md` Abschnitt 4); O3 vs. O2 am 19.12.2026: dynamische Instruktionen −0,24 bis −1,44 %, Größe −0,53 bis −1,05 % bei vier Apps (`BENCHMARKS.md` Abschnitt 5). |
+| 15 | Compiler erkennt eigene Optimierungsfehler | **teilweise:** Differentialtests (9 feste Quellen, 24 generierte Programme, Apps `fib`/`sort`, Traps; O3 zusätzlich dieselben 9 festen + 24 generierten Programme, Apps und Snapshot) laufen in der Testsuite; keine formale Semantikreferenz/Coverage. |
 | 16 | HW/OS gemeinsam optimieren | **theoretisch:** MMIO/Framebuffer-Kosten sichtbar; keine Co-Optimierung. |
 | 17 | Deterministisch testen | **belegt:** deterministische VM, Snapshots, feste Seeds; Snapshot-Resume-Test grün. |
 | 18 | Native Software unabhängig vom Host | **teilweise:** Gastcode/OS/Toolchain laufen auf eigener ISA; VM/Compiler in Python als Host-Abhängigkeit. |
-| 19 | Langfristige technische Schulden | **dokumentiert:** Unikernel, fehlende IR/Regalloc, kontiguierliches FS, Python-Interpreter u. a. in `TECHNICAL_DEBT.md`. |
+| 19 | Langfristige technische Schulden | **dokumentiert:** Unikernel, fehlende MMU/Paging/Heap/Threads/IPC/Rechte, fehlende CSE/LICM/Inlining-Pässe (lokale O3-Pässe vorhanden), kontiguierliches FS, Python-Interpreter u. a. in `TECHNICAL_DEBT.md`. |
 | 20 | Plattform mit minimalen Abhängigkeiten | **teilweise:** nur Python-Stdlib; Host-Python und POSIX-Terminal bleiben nötig. |

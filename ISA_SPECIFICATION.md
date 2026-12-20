@@ -25,7 +25,21 @@ vollständige Semantik steht in `CPU_SPECIFICATION.md`.
 
 Hinweis: `bgt`/`ble` werden als eigenständige Mnemonics assembliert; im Encoder werden
 sie auf Basisbefehle abgebildet. `halt` erscheint zweimal (U-Format 0x01 und 0x7F);
-`exit` (0x7E, SYS) ist der übliche Programmabschluss.
+`exit` (0x7E, SYS) ist der übliche Programmabschluss. `halt`, `exit`, `iret` und `wfi`
+sind im User-Modus privilegiert (`EXC_PRIVILEGE`).
+
+## CSRs, User-Modus und Ausnahmen
+
+`spec/isa.json` führt 11 CSRs (`0x100` `STATUS`, `0x101` `EPC`, `0x102` `ECAUSE`,
+`0x103` `MTVEC`, `0x104` `SCRATCH`, `0x105` `CYCLE`, `0x106` `UBASE`, `0x107` `USIZE`,
+`0x108` `TIMECMP`, `0x109` `KSP`, `0x10A` `CTXPTR`) und 13 Ausnahmen (0–12, inkl.
+`10` Privilege und `12` Timer-Interrupt). Im User-Modus sind nur `csrr` auf
+`STATUS`/`SCRATCH`/`CYCLE` und `csrw` auf `SCRATCH` erlaubt; RAM-Zugriffe sind auf das
+Base-and-Bound-Fenster `[0x00300000, 0x00300000+USIZE)` abgebildet, MMIO ist gesperrt,
+der Framebuffer bleibt gemeinsam nutzbar. `syscall 0` mit `a7`=Nummer und `a0..a3`=
+Argumenten ist die GENESIS-OS-ABI (siehe `ABI_SPECIFICATION.md`). Die vollständige
+Semantik von Kontextblock, Trap-Eintritt, `iret` und Timer-IRQ steht in
+`CPU_SPECIFICATION.md`.
 
 ## Kodierungsformate
 
@@ -33,17 +47,17 @@ Alle Befehle sind 32 Bit; Bits 31..24 = Opcode.
 
 | Format | Aufteilung (Bits) | Verwendung |
 |---|---|---|
-| R | 8 Opcode + 4 `rd` + 4 `rs1` + 4 `rs2` + 12 `imm` | ALU, Schifts, Loads/Stores (Basis in `rs1`, Ziel in `rs2`, Offset 12 Bit signed) |
-| I | 8 Opcode + 4 `rd` + 4 `rs1` + 16 `imm` | Immediate-ALUs, `movi`, `movhi`, Sprung-/Call-Registervarianten |
+| R | 8 Opcode + 4 `rd` + 4 `rs1` + 4 `rs2` + 12 frei (0) | ALU, Shifts, Atomics, `fence`/`fence.i`, `wfi` (kein Immediate) |
+| I | 8 Opcode + 4 `rd` + 4 `rs1` + 16 `imm` | Immediate-ALUs, `movi`, Loads/Stores (Ziel/Quelle in `rd`, Basis in `rs1`, Offset 16 Bit signed), Sprung-/Call-Registervarianten |
 | B | 8 Opcode + 4 `rs1` + 4 `rs2` + 4 `rd` + 12 … | **Achtung:** Branch-Format nutzt 16-Bit-Offset; die beiden 4-Bit-Register liegen bei Bits 23..16 (rs1 in 23..20, rs2 in 19..16), `rd` ist 0; Offset 16 Bit signed in Bits 15..0. Abweichung von RISC-V, dokumentiert und getestet. |
-| U | 8 Opcode + 20 `imm` | `halt` |
+| U | 8 Opcode + 4 `rd` + 20 `imm` | `halt` (Status), `jal` (`rd`, 20-Bit-Wortoffset signed) |
 | SYS | 8 Opcode + 4 `rd` + 4 `rs1` + 16 `imm` | `syscall`, `ebreak` (Code in imm), `csrr`/`csrw` (CSR-Adresse in imm), `iret`, `exit` (rd) |
 
 Registerfelder kodieren die Registernummer 1..15 direkt (0 = `zero`). Loads speichern
-den Zielregister in `rd`, Stores die Quellregister in `rd` (siehe unten). Immediates sind
-im I-Format 16 Bit signed (`movi`) oder unsigned (`movhi`, `andi`, `ori`, `xori`,
-`addi` signed 16 Bit). `movhi` setzt die oberen 16 Bit; `li`/`la` sind Assembler-Pseudos
-(1 oder 2 Befehle).
+den Zielwert in `rd`, Stores das Quellregister in `rd`; der Offset ist ein 16-Bit-
+signed-Immediate (`sext(imm16)`). Immediates sind im I-Format 16 Bit signed (`addi`,
+`andi`, `movi`, Load-/Store-Offset) oder unsigned (`ori`, `xori`, `movhi`, Shiftbetrag);
+`movhi` setzt die oberen 16 Bit; `li`/`la` sind Assembler-Pseudos (1 oder 2 Befehle).
 
 ## Roundtrip und Validierung
 

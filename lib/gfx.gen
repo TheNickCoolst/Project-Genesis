@@ -170,5 +170,5 @@ fn draw_circle_fill(cx: int, cy: int, r: int, color: int) {
 }
 
 fn flush() {
-    write32(GFX_FLUSH, 1);
+    gfx_flush();
 }

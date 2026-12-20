@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .ast import *
+from .constfold import fold_binary, fold_unary
 
 BUILTINS: dict[str, tuple[list[TypeSpec], TypeSpec]] = {
     "read32": ([INT], INT),
@@ -16,8 +17,12 @@ BUILTINS: dict[str, tuple[list[TypeSpec], TypeSpec]] = {
     "exit": ([INT], VOID),
     "call_ptr": ([PTR], INT),
     "trap": ([INT], VOID),
+    "syscall": ([INT, INT, INT, INT, INT], INT),
+    "csrr": ([INT], INT),
+    "csrw": ([INT, INT], VOID),
+    "trap_return": ([], VOID),
 }
-BUILTIN_NAMES = set(BUILTINS) | {"addr"}
+BUILTIN_NAMES = set(BUILTINS) | {"addr", "fnptr"}
 
 
 class SemaError(ValueError):
@@ -394,6 +399,8 @@ class Analyzer:
         else:
             if vt != sym.type:
                 raise _type_error(f"assignment expects {sym.type}, found {vt}", stmt.value)
+        if stmt.op not in ("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="):
+            raise _type_error(f"unknown assignment operator '{stmt.op}'", stmt)
         if stmt.op != "=" and not sym.type.is_array:
             if kind == "index" or sym.type == INT:
                 pass  # allowed; checked rhs int above
@@ -417,6 +424,14 @@ class Analyzer:
                 raise _type_error(f"unknown variable '{arg.name}'", arg)
             arg.symbol = sym  # type: ignore[attr-defined]
             return PTR, None
+        if name == "fnptr":
+            if len(expr.args) != 1 or not isinstance(expr.args[0], VarExpr):
+                raise _type_error("fnptr expects one function name", expr)
+            target = expr.args[0].name
+            if target not in self.info.functions:
+                raise _type_error(f"unknown function '{target}' in fnptr", expr.args[0])
+            expr.fn_name = target  # type: ignore[attr-defined]
+            return PTR, None
         if name in BUILTINS:
             param_types, ret = BUILTINS[name]
             if len(expr.args) != len(param_types):
@@ -425,6 +440,14 @@ class Analyzer:
                 at, _ = self._analyze_expr(arg)
                 if at != expected:
                     raise _type_error(f"argument of '{name}' expects {expected}, found {at}", arg)
+            if name in ("csrr", "csrw"):
+                csr = getattr(expr.args[0], "const_value", None)
+                if csr is None:
+                    raise _type_error(f"'{name}' requires a constant CSR address", expr.args[0])
+                csr = int(csr) & 0xFFFFFFFF
+                if csr < 0 or csr > 0xFFFF:
+                    raise _type_error("CSR address must fit in 16 bits", expr.args[0])
+                expr.csr_value = csr  # type: ignore[attr-defined]
             return ret, None
         if name in self.info.functions:
             fn = self.info.functions[name]
@@ -501,7 +524,7 @@ class Analyzer:
                     raise _type_error("'!' requires bool", expr)
                 expr.typ = BOOL
                 if hasattr(expr.operand, "const_value"):
-                    expr.const_value = 1 - int(v)
+                    expr.const_value = fold_unary("!", int(v))
                     return BOOL, expr.const_value
                 return BOOL, None
             if expr.op == "-":
@@ -509,7 +532,7 @@ class Analyzer:
                     raise _type_error("unary '-' requires int", expr)
                 expr.typ = INT
                 if hasattr(expr.operand, "const_value"):
-                    expr.const_value = (-int(v)) & 0xFFFFFFFF
+                    expr.const_value = fold_unary("-", int(v))
                     return INT, expr.const_value
                 return INT, None
             if expr.op == "~":
@@ -517,7 +540,7 @@ class Analyzer:
                     raise _type_error("'~' requires int", expr)
                 expr.typ = INT
                 if hasattr(expr.operand, "const_value"):
-                    expr.const_value = (~int(v)) & 0xFFFFFFFF
+                    expr.const_value = fold_unary("~", int(v))
                     return INT, expr.const_value
                 return INT, None
             raise _type_error(f"unknown unary operator '{expr.op}'", expr)
@@ -550,9 +573,7 @@ class Analyzer:
                     raise _type_error(f"'{op}' requires int operands, found {lt} and {rt}", expr)
                 expr.typ = BOOL
                 if lconst and rconst:
-                    a, b = self._signed(lv), self._signed(rv)
-                    val = {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}[op]
-                    expr.const_value = 1 if val else 0
+                    expr.const_value = fold_binary(op, int(lv), int(rv))
                     return BOOL, expr.const_value
                 return BOOL, None
             if op in ("+", "-"):
@@ -577,30 +598,10 @@ class Analyzer:
                     raise _type_error(f"'{op}' requires int operands, found {lt} and {rt}", expr)
                 expr.typ = INT
                 if lconst and rconst:
-                    a, b = int(lv) & 0xFFFFFFFF, int(rv) & 0xFFFFFFFF
-                    if op in ("/", "%") and b == 0:
+                    if op in ("/", "%") and int(rv) & 0xFFFFFFFF == 0:
                         raise _type_error("division by zero in constant expression", expr,
                                           hint="the divisor is known to be zero")
-                    if op == "*":
-                        val = (a * b) & 0xFFFFFFFF
-                    elif op == "/":
-                        sa, sb = self._signed(a), self._signed(b)
-                        q = abs(sa) // abs(sb)
-                        val = (-q if (sa < 0) != (sb < 0) else q) & 0xFFFFFFFF
-                    elif op == "%":
-                        sa, sb = self._signed(a), self._signed(b)
-                        r = abs(sa) % abs(sb)
-                        val = (-r if sa < 0 else r) & 0xFFFFFFFF
-                    elif op == "&":
-                        val = a & b
-                    elif op == "|":
-                        val = a | b
-                    elif op == "^":
-                        val = a ^ b
-                    elif op == "<<":
-                        val = (a << (b & 31)) & 0xFFFFFFFF
-                    else:
-                        val = (self._signed(a) >> (b & 31)) & 0xFFFFFFFF
+                    val = fold_binary(op, int(lv), int(rv))
                     expr.const_value = val
                     return INT, val
                 return INT, None
@@ -608,11 +609,6 @@ class Analyzer:
         if isinstance(expr, CallExpr):
             return self._analyze_call(expr)
         raise _type_error(f"unsupported expression {type(expr).__name__}", expr)
-
-    @staticmethod
-    def _signed(value: Any) -> int:
-        x = int(value) & 0xFFFFFFFF
-        return x - 0x100000000 if x & 0x80000000 else x
 
 
 def analyze(program: Program) -> Analysis:

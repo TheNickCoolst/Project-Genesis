@@ -1,20 +1,23 @@
 """CPU and virtual machine execution tests."""
 from __future__ import annotations
 
+import struct
 import unittest
 
-from tests.helpers import run_assembly
+from tests.helpers import assemble_object, run_assembly
 from genesis import isa
 from genesis.cpu import (
     Machine, Trap, EXC_ARITHMETIC, EXC_BREAKPOINT, EXC_FETCH_FAULT, EXC_ILLEGAL,
     EXC_LOAD_FAULT, EXC_LOAD_MISALIGNED, EXC_PC_MISALIGNED, EXC_PRIVILEGE,
-    EXC_STORE_FAULT, EXC_STORE_MISALIGNED, EXC_SYSCALL,
-    CSR_EPC, CSR_ECAUSE, CSR_STATUS,
+    EXC_STORE_FAULT, EXC_STORE_MISALIGNED, EXC_SYSCALL, EXC_TIMER,
+    CSR_EPC, CSR_ECAUSE, CSR_STATUS, CSR_MTVEC, CSR_SCRATCH, CSR_CYCLE,
+    CSR_UBASE, CSR_USIZE, CSR_TIMECMP, CSR_KSP, CSR_CTXPTR, USER_VIRTUAL_BASE,
     CONSOLE_TX, CONSOLE_RX, TIMER_LO, TIMER_HI, HALT_MMIO, RANDOM_MMIO,
     BLK_SECTOR, BLK_ADDR, BLK_COUNT, BLK_CMD, BLK_STATUS, GFX_INFO, GFX_FLUSH,
     FB_BASE, FB_WIDTH, FB_HEIGHT, FB_BYTES, SECTOR_SIZE,
 )
 from genesis.formats import parse_executable
+from genesis.linker import link_objects
 
 
 class TestAluAndRegisters(unittest.TestCase):
@@ -464,6 +467,31 @@ class TestTrapsAndPrivilege(unittest.TestCase):
         self.assertEqual(m.regs[1], 0x12345678)
         self.assertGreater(m.regs[2], 0)
 
+    def test_wfi_fence_and_fence_i_are_noops(self):
+        m = run_assembly("""
+        _start:
+          wfi
+          fence
+          fence.i
+          movi a0, 9
+          exit a0
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, 9)
+        self.assertEqual(m.retired, 5)
+
+    def test_user_mode_ecall_traps_as_syscall(self):
+        m = run_assembly("""
+        _start:
+          movi t0, 1
+          csrw 0x100, t0
+          li a0, 5
+          syscall 5
+          exit zero
+        """)
+        self.assertEqual(m.fault["cause"], EXC_SYSCALL)
+        self.assertIn("syscall 5", m.fault["message"])
+
     def test_user_mode_mmio_access_faults(self):
         m = run_assembly("""
         _start:
@@ -477,16 +505,266 @@ class TestTrapsAndPrivilege(unittest.TestCase):
     def test_user_mode_ram_access_allowed(self):
         m = run_assembly("""
         _start:
+          la t0, handler
+          csrw 0x103, t0
           movi t0, 1
           csrw 0x100, t0
           movi t1, 0x1000
           li t2, 77
           sw t2, 0(t1)
           lw a0, 0(t1)
+          syscall 0
+        handler:
           exit a0
         """)
         self.assertEqual(m.exit_code, 77)
         self.assertIsNone(m.fault)
+
+
+class TestUserModeContextAndTimer(unittest.TestCase):
+    """Context hardware, user window enforcement and timer interrupts."""
+
+    KERNEL_SETUP = """
+        _start:
+          la t0, trap_handler
+          csrw 0x103, t0
+          li t0, 0x000E0000
+          csrw 0x109, t0
+          li t0, 0x00100000
+          csrw 0x106, t0
+          li t0, 0x00040000
+          csrw 0x107, t0
+          li t0, 0x00005000
+          csrw 0x10A, t0
+          iret
+        trap_handler:
+          csrr a0, 0x102
+          exit a0
+    """
+
+    def _run_user(self, user_source: str, initial=None, max_steps: int = 100_000):
+        obj = assemble_object(user_source, "user.asm", entry="_start")
+        exe = link_objects([obj], entry="_start", load_addr=USER_VIRTUAL_BASE)
+        ctx = [0] * 16
+        ctx[12] = 0x0033FFF0
+        ctx[13] = 0x00330000
+        ctx[14] = exe.entry
+        ctx[15] = 3
+        for index, value in (initial or {}).items():
+            ctx[index] = value
+
+        def setup(m: Machine) -> None:
+            m.load_bytes(0x00100000, exe.code)
+            if exe.data_size:
+                m.load_bytes(0x00100000 + exe.data_addr - USER_VIRTUAL_BASE, exe.data)
+            for index, word in enumerate(ctx):
+                m.write_u32(0x5000 + index * 4, word)
+
+        return run_assembly(self.KERNEL_SETUP, setup=setup, max_steps=max_steps)
+
+    @staticmethod
+    def _context(m: Machine) -> list[int]:
+        return list(struct.unpack_from("<16I", m.ram, 0x5000))
+
+    def test_context_save_restore_and_kernel_stack(self):
+        m = self._run_user("""
+        _start:
+          addi a0, a0, 1
+          add a1, a1, t0
+          add t1, t1, t2
+          mov t2, fp
+          syscall 0
+        """, initial={
+            0: 10, 1: 20, 8: 5, 9: 6, 10: 7, 11: 8,
+        })
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, EXC_SYSCALL)
+        self.assertEqual(m.regs[13], 0x000E0000)  # handler runs on the trap stack
+        self.assertEqual(m.csr[CSR_STATUS] & 1, 0)  # handler runs in kernel mode
+        self.assertEqual((m.csr[CSR_STATUS] >> 2) & 3, 3)  # saved user mode + IE
+        ctx = self._context(m)
+        self.assertEqual(ctx[:12], [11, 25, 0, 0, 0, 0, 0, 0, 5, 13, 8, 8])
+        self.assertEqual(ctx[12], 0x0033FFF0)
+        self.assertEqual(ctx[13], 0x00330000)
+        self.assertEqual(ctx[14], 0x00300000 + 16)  # faulting syscall PC
+        self.assertEqual(ctx[15], 3)
+
+    def test_user_window_translation_and_boundaries(self):
+        # Valid virtual addresses map into the process slot, not flat RAM.
+        m = self._run_user("""
+        _start:
+          li t1, 0x00300100
+          li t2, 0x11223344
+          sw t2, 0(t1)
+          lw a0, 0(t1)
+          li t1, 0x0033FFE0
+          li t2, 0xCAFEBABE
+          sw t2, 0(t1)
+          lw a1, 0(t1)
+          syscall 0
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, EXC_SYSCALL)
+        self.assertEqual(m.read_ram(0x00100100, 4), (0x11223344).to_bytes(4, "little"))
+        self.assertEqual(m.read_ram(0x0013FFE0, 4), (0xCAFEBABE).to_bytes(4, "little"))
+        self.assertEqual(m.read_ram(0x00300100, 4), b"\x00\x00\x00\x00")
+        self.assertEqual(self._context(m)[0], 0x11223344)
+        self.assertEqual(self._context(m)[1], 0xCAFEBABE)
+
+        # User-writable framebuffer stays shared; MMIO and kernel RAM do not.
+        m = self._run_user("""
+        _start:
+          li t1, 0x20000000
+          li t2, 0x00123456
+          sw t2, 0(t1)
+          lw a0, 0(t1)
+          syscall 0
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, EXC_SYSCALL)
+        self.assertEqual(m.vram[:4], (0x00123456).to_bytes(4, "little"))
+
+        denied = {
+            "below": ("_start:\n sw zero, 0(t1)\n syscall 0", {9: 0x002FFFFC}),
+            "above": ("_start:\n lw a0, 0(t1)\n syscall 0", {9: 0x00340000}),
+            "kernel_ram": ("_start:\n sw t2, 0(t1)\n syscall 0", {9: 0x00050000, 10: 0xDEADBEEF}),
+            "mmio": ("_start:\n sw t2, 0(t1)\n syscall 0", {9: 0x10000010, 10: 99}),
+        }
+        for name, (source, initial) in denied.items():
+            with self.subTest(access=name):
+                m = self._run_user(source, initial=initial)
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, EXC_PRIVILEGE)
+                ctx = self._context(m)
+                self.assertEqual(ctx[14], USER_VIRTUAL_BASE)  # faulting store/load PC
+        self.assertEqual(m.read_ram(0x00050000, 4), b"\x00\x00\x00\x00")
+
+    def test_user_csr_and_privileged_instruction_rules(self):
+        m = self._run_user("""
+        _start:
+          csrr a0, 0x100
+          li t0, 7
+          csrw 0x104, t0
+          csrr a1, 0x104
+          csrr a2, 0x105
+          syscall 0
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, EXC_SYSCALL)
+        ctx = self._context(m)
+        self.assertEqual(ctx[0], 3)
+        self.assertEqual(ctx[1], 7)
+        self.assertGreater(ctx[2], 0)
+
+        forbidden_reads = (CSR_EPC, CSR_ECAUSE, CSR_MTVEC, CSR_UBASE, CSR_USIZE,
+                           CSR_TIMECMP, CSR_KSP, CSR_CTXPTR)
+        for csr in forbidden_reads:
+            with self.subTest(kind="csrr", csr=hex(csr)):
+                m = self._run_user(f"_start:\n csrr a0, {csr:#x}\n syscall 0")
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, EXC_PRIVILEGE)
+
+        forbidden_writes = (CSR_STATUS, CSR_CYCLE, CSR_UBASE, CSR_USIZE,
+                            CSR_TIMECMP, CSR_KSP, CSR_CTXPTR, CSR_MTVEC)
+        for csr in forbidden_writes:
+            with self.subTest(kind="csrw", csr=hex(csr)):
+                m = self._run_user(f"_start:\n movi t0, 0\n csrw {csr:#x}, t0\n syscall 0")
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, EXC_PRIVILEGE)
+
+        privileged = {
+            "halt": "halt",
+            "exit": "exit zero",
+            "iret": "iret",
+            "wfi": "wfi",
+        }
+        for name, instr in privileged.items():
+            with self.subTest(instr=name):
+                m = self._run_user(f"_start:\n {instr}\n syscall 0")
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, EXC_PRIVILEGE)
+
+    def test_timer_interrupt_requires_enable_and_compare(self):
+        m = run_assembly("""
+        _start:
+          la t0, handler
+          csrw 0x103, t0
+          csrr t0, 0x105
+          addi t0, t0, 5
+          csrw 0x108, t0
+          movi t0, 2
+          csrw 0x100, t0
+        loop:
+          addi a0, a0, 1
+          j loop
+        handler:
+          csrr a1, 0x102
+          csrw 0x108, zero
+          exit a1
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, EXC_TIMER)
+        self.assertEqual(m.regs[2], EXC_TIMER)
+
+        # Interrupts disabled: an expired compare value must not trap.
+        m = run_assembly("""
+        _start:
+          csrr t0, 0x105
+          addi t0, t0, 3
+          csrw 0x108, t0
+          movi a0, 0
+          movi t1, 20
+        loop:
+          addi a0, a0, 1
+          addi t1, t1, -1
+          bne t1, zero, loop
+          exit a0
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, 20)
+
+        # Interrupts enabled but compare zero (disabled): no trap either.
+        m = run_assembly("""
+        _start:
+          movi t0, 2
+          csrw 0x100, t0
+          movi a0, 0
+          movi t1, 20
+        loop:
+          addi a0, a0, 1
+          addi t1, t1, -1
+          bne t1, zero, loop
+          exit a0
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, 20)
+
+    def test_timer_compare_uses_timer_clock_in_non_deterministic_mode(self):
+        import time
+        obj = assemble_object("""
+        _start:
+          la t0, handler
+          csrw 0x103, t0
+          li t0, 5000
+          csrw 0x108, t0
+          movi t0, 2
+          csrw 0x100, t0
+          addi a0, a0, 1
+          addi a0, a0, 1
+          addi a0, a0, 1
+          exit zero
+        handler:
+          csrr a0, 0x102
+          csrw 0x108, zero
+          exit a0
+        """, "timer_clock.asm", entry="_start")
+        exe = link_objects([obj], entry="_start", load_addr=0x10000)
+        m = Machine(deterministic=False)
+        m.load_executable(exe.to_bytes())
+        time.sleep(0.02)  # elapsed timer ticks > 5000 while cycles is still 0
+        m.run(1000)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, EXC_TIMER)
 
 
 class TestDevicesAndDeterminism(unittest.TestCase):

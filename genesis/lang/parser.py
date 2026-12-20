@@ -15,7 +15,7 @@ class ParseError(ValueError):
 
 
 BASE_TYPES = {"int": INT, "bool": BOOL, "ptr": PTR, "void": VOID}
-ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%="}
+ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="}
 
 
 class Parser:

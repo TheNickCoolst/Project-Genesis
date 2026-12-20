@@ -12,6 +12,10 @@ from .parser import Parser, ParseError
 from .sema import Analyzer, SemaError, Analysis
 from .optimizer import optimize, OptStats
 from .codegen import CodeGenerator, CodegenError
+from .ir import build_ir, IRError
+from .ir_codegen import IRCodeGenerator, IRStats
+from .ir_opt import optimize_ir, IROptStats
+from .regalloc import RegAllocStats
 from ..asm import Assembler, AssemblyError
 from ..formats import ObjectFile, write_object
 from ..linker import link_objects, LinkError
@@ -57,6 +61,10 @@ class CompileResult:
     analysis: Analysis | None
     opt_stats: OptStats
     source_map: list[str] = field(default_factory=list)
+    backend: str = "stack"
+    ir_stats: IRStats | None = None
+    regalloc_stats: RegAllocStats | None = None
+    ir_opt_stats: IROptStats | None = None
 
 
 def resolve_uses(source: str, filename: str, include_dirs: list[Path] | None = None) -> str:
@@ -108,9 +116,13 @@ def resolve_uses(source: str, filename: str, include_dirs: list[Path] | None = N
 
 
 class Compiler:
-    def __init__(self, opt_level: int = 1, include_dirs: list[str | Path] | None = None):
+    def __init__(self, opt_level: int = 1, include_dirs: list[str | Path] | None = None,
+                 backend: str = "auto"):
+        if backend not in ("auto", "stack", "ir"):
+            raise ValueError("backend must be 'auto', 'stack' or 'ir'")
         self.opt_level = opt_level
         self.include_dirs = [Path(d) for d in (include_dirs or [])]
+        self.backend = backend
 
     def compile_source(self, source: str, filename: str = "<input>", *,
                        entry: str = "main", load_addr: int = 0x10000,
@@ -131,10 +143,27 @@ class Compiler:
         except SemaError as exc:
             raise CompileError(Diagnostic(filename, exc.line, exc.col, "types", exc.message, exc.hint)) from exc
         program, stats = optimize(program, self.opt_level)
+        backend = "stack"
+        ir_stats = None
+        regalloc_stats = None
+        ir_opt_stats = None
+        use_ir = self.backend == "ir" or (self.backend == "auto" and self.opt_level >= 2)
         try:
-            assembly = CodeGenerator(analysis, self.opt_level).generate()
-        except CodegenError as exc:
-            raise CompileError(Diagnostic(filename, exc.line, exc.col, "codegen", exc.message)) from exc
+            if use_ir:
+                ir_program = build_ir(analysis)
+                if self.opt_level >= 3:
+                    ir_program, ir_opt_stats = optimize_ir(ir_program)
+                generator = IRCodeGenerator(analysis, ir_program)
+                assembly = generator.generate()
+                backend = "ir"
+                ir_stats = generator.stats
+                regalloc_stats = generator.regalloc_stats
+            else:
+                assembly = CodeGenerator(analysis, self.opt_level).generate()
+        except (CodegenError, IRError) as exc:
+            raise CompileError(Diagnostic(filename, getattr(exc, "line", 0),
+                                          getattr(exc, "col", 0), "codegen",
+                                          getattr(exc, "message", str(exc)))) from exc
         try:
             obj = Assembler().assemble(assembly, filename=f"{filename}<generated>", entry="_start")
         except AssemblyError as exc:
@@ -147,7 +176,8 @@ class Compiler:
                 exe = link_objects([obj], entry=entry_symbol, load_addr=load_addr)
             except LinkError as exc:
                 raise CompileError(Diagnostic(filename, 1, 1, "linker", str(exc))) from exc
-        return CompileResult(obj, exe, assembly, analysis, stats, source.splitlines())
+        return CompileResult(obj, exe, assembly, analysis, stats, source.splitlines(),
+                             backend, ir_stats, regalloc_stats, ir_opt_stats)
 
     def compile_file(self, path: str | Path, *, entry: str = "main",
                      load_addr: int = 0x10000, link: bool = True,
@@ -169,9 +199,11 @@ class Compiler:
 
 
 def compile_source(source: str, *, filename: str = "<input>", opt_level: int = 1,
-                   load_addr: int = 0x10000, link: bool = True) -> CompileResult:
-    return Compiler(opt_level).compile_source(source, filename, load_addr=load_addr, link=link)
+                   load_addr: int = 0x10000, link: bool = True,
+                   backend: str = "auto") -> CompileResult:
+    return Compiler(opt_level, backend=backend).compile_source(source, filename, load_addr=load_addr, link=link)
 
 
-def compile_file(path: str | Path, *, opt_level: int = 1, load_addr: int = 0x10000) -> CompileResult:
-    return Compiler(opt_level).compile_file(path, load_addr=load_addr)
+def compile_file(path: str | Path, *, opt_level: int = 1, load_addr: int = 0x10000,
+                 backend: str = "auto") -> CompileResult:
+    return Compiler(opt_level, backend=backend).compile_file(path, load_addr=load_addr)

@@ -2,9 +2,6 @@
 use std;
 use "fs.gen";
 
-const APP_LOAD: int = 0x300000;
-const APP_STAGE: int = 0x280000;
-const APP_END_LIMIT: int = 0x3ef000;
 const SHELL_LINE_MAX: int = 128;
 const TEXT_WORDS_MAX: int = 2048;
 const FBUF_WORDS: int = 2304;
@@ -181,66 +178,154 @@ fn shell_edit(name: ptr) {
     }
 }
 
+fn proc_loader_error(code: int) {
+    if code == 0 - 1 {
+        puts("file not found\n");
+    } else if code == 0 - 2 {
+        puts("file too small or unreadable\n");
+    } else if code == 0 - 3 {
+        puts("bad executable magic (expected GEX1)\n");
+    } else if code == 0 - 4 {
+        puts("invalid executable header or payload\n");
+    } else if code == 0 - 5 {
+        puts("integrity check failed\n");
+    } else if code == 0 - 6 {
+        puts("process table full\n");
+    } else {
+        puts("load failed\n");
+    }
+}
+
+fn shell_report_exit(pid: int) {
+    if proc_fault[pid] != 0 {
+        puts("[program faulted: cause ");
+        print_int(proc_fault[pid] - 1);
+        puts(" at pc ");
+        print_hex(proc_fault_pc[pid]);
+        puts("]\n");
+    } else {
+        puts("[program returned ");
+        print_int(proc_exit[pid]);
+        puts("]\n");
+    }
+}
+
 fn shell_run_app(name: ptr) -> int {
-    let mut ino: int = fs_resolve(name);
-    if ino == 0 {
-        puts("run: file not found\n");
-        return 0 - 1;
+    let mut pid: int = proc_spawn(name);
+    if pid < 0 {
+        puts("run: ");
+        proc_loader_error(pid);
+        return pid;
     }
-    let mut file_size: int = fs_load_inode(ino, APP_STAGE, APP_END_LIMIT - APP_STAGE);
-    if file_size < 32 {
-        puts("run: file too small or unreadable\n");
-        return 0 - 1;
-    }
-    let mut magic: int = read32(APP_STAGE);
-    if magic != 0x31584547 {
-        puts("run: bad executable magic (expected GEX1)\n");
-        return 0 - 1;
-    }
-    let mut version: int = read32(APP_STAGE + 4);
-    let mut entry: int = read32(APP_STAGE + 8);
-    let mut load: int = read32(APP_STAGE + 12);
-    let mut code_size: int = read32(APP_STAGE + 16);
-    let mut data_addr: int = read32(APP_STAGE + 20);
-    let mut data_size: int = read32(APP_STAGE + 24);
-    let mut checksum: int = read32(APP_STAGE + 28);
-    if version != 1 || load != APP_LOAD || code_size <= 0 || (code_size & 3) != 0 {
-        puts("run: invalid executable header\n");
-        return 0 - 1;
-    }
-    let mut aligned_code: int = (code_size + 15) & (0 - 16);
-    if data_addr != load + aligned_code {
-        puts("run: invalid data address\n");
-        return 0 - 1;
-    }
-    let mut payload: int = aligned_code + data_size;
-    if (payload & 3) != 0 || 32 + payload != file_size {
-        puts("run: invalid payload size\n");
-        return 0 - 1;
-    }
-    if load < APP_LOAD || load + payload > APP_END_LIMIT {
-        puts("run: image does not fit in application memory\n");
-        return 0 - 1;
-    }
-    if entry < load || entry >= load + code_size || (entry & 3) != 0 {
-        puts("run: entry point outside code segment\n");
-        return 0 - 1;
-    }
-    if fnv1a(APP_STAGE + 32, payload) != checksum {
-        puts("run: integrity check failed\n");
-        return 0 - 1;
-    }
-    mem_copy(as_ptr(load), as_ptr(APP_STAGE + 32), payload / 4);
     puts("run: ");
     puts(name);
-    puts(" (entry ");
-    print_hex(entry);
+    puts(" (pid ");
+    print_int(pid);
+    puts(", entry ");
+    print_hex(proc_ctx[pid * 16 + 14]);
     puts(")\n");
-    let mut result: int = call_ptr(as_ptr(entry));
-    puts("[program returned ");
-    print_int(result);
-    puts("]\n");
+    let mut result: int = proc_wait_pid(pid);
+    shell_report_exit(pid);
+    proc_reap(pid);
     return result;
+}
+
+fn shell_spawn_app(name: ptr) -> int {
+    let mut pid: int = proc_spawn(name);
+    if pid < 0 {
+        puts("spawn: ");
+        proc_loader_error(pid);
+        return pid;
+    }
+    puts("spawned pid ");
+    print_int(pid);
+    puts(": ");
+    puts(name);
+    println();
+    return pid;
+}
+
+fn shell_wait_all() {
+    let mut did: bool = false;
+    let mut pid: int = 1;
+    while pid < MAX_PROCS {
+        if proc_state[pid] == ST_READY || proc_state[pid] == ST_RUNNING {
+            proc_wait_pid(pid);
+        }
+        if proc_state[pid] == ST_EXITED {
+            shell_report_exit(pid);
+            proc_reap(pid);
+            did = true;
+        }
+        pid += 1;
+    }
+    if !did {
+        puts("wait: no child processes\n");
+    }
+}
+
+fn shell_ps() {
+    puts("pid state    entry       exit switches\n");
+    for pid in 0..MAX_PROCS {
+        if proc_state[pid] != ST_FREE {
+            print_int(pid);
+            puts("   ");
+            let mut state: int = proc_state[pid];
+            if pid == 0 && state == ST_RUNNING {
+                puts("kernel  ");
+            } else if state == ST_READY {
+                puts("ready   ");
+            } else if state == ST_RUNNING {
+                puts("running ");
+            } else if state == ST_WAITING {
+                puts("waiting ");
+            } else {
+                puts("exited  ");
+            }
+            if pid == 0 {
+                puts("0x00000000   ");
+            } else {
+                print_hex(proc_ctx[pid * 16 + 14]);
+                puts("   ");
+            }
+            print_int(proc_exit[pid]);
+            puts("    ");
+            print_int(proc_switches[pid]);
+            println();
+        }
+    }
+}
+
+// Copy a root-level file: returns size or negative code
+// (-1 missing, -2 not a file, -3 too large/unreadable, -4 create failed).
+fn shell_copy_file(src: ptr, dst: ptr) -> int {
+    let mut ino: int = fs_resolve(src);
+    if ino == 0 {
+        return 0 - 1;
+    }
+    if inode_read(ino) != 1 {
+        return 0 - 2;
+    }
+    let mut size: int = fs_load_inode(ino, raw(addr(fbuf)), FBUF_WORDS * 4);
+    if size < 0 {
+        return 0 - 3;
+    }
+    if fs_create_file(dst, as_ptr(raw(addr(fbuf))), size) == 0 {
+        return 0 - 4;
+    }
+    return size;
+}
+
+fn shell_copy_error(code: int) {
+    if code == 0 - 1 {
+        puts("source not found\n");
+    } else if code == 0 - 2 {
+        puts("source is not a file\n");
+    } else if code == 0 - 3 {
+        puts("file too large or unreadable\n");
+    } else {
+        puts("destination exists, disk full or root full\n");
+    }
 }
 
 fn shell_execute_line(nwords: int) {
@@ -253,13 +338,19 @@ fn shell_execute_line(nwords: int) {
         puts("  help                 show this help\n");
         puts("  echo <text...>       print text\n");
         puts("  ls [path]            list a directory\n");
-        puts("  cat <file>           print a text file\n");
+        puts("  cat <file>...        print one or more text files\n");
         puts("  write <file> <text>  create a text file\n");
+        puts("  touch <file>         create an empty file\n");
+        puts("  cp <src> <dst>       copy a root file\n");
+        puts("  mv <src> <dst>       move a root file\n");
         puts("  edit <file>          line editor (finish with '.')\n");
         puts("  rm <file>            delete a file or empty directory\n");
         puts("  mkdir <name>         create a root directory\n");
         puts("  stat <path>          show inode information\n");
-        puts("  run <file.gx>        load and run a GEX1 program\n");
+        puts("  run <file.gx>        load and run a GEX1 program (user mode)\n");
+        puts("  spawn <file.gx>      start a background process\n");
+        puts("  wait [pid]           wait for processes and reap them\n");
+        puts("  ps                   list processes (PCB table)\n");
         puts("  sh <script>          run a shell script file\n");
         puts("  fsck                 check filesystem integrity\n");
         puts("  history              show recent commands\n");
@@ -287,15 +378,19 @@ fn shell_execute_line(nwords: int) {
     }
     if cmd_is("cat") {
         if arg_count < 2 {
-            usage("cat <file>");
+            usage("cat <file>...");
             return;
         }
-        let mut size: int = fs_load_path(arg_ptr(1), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
-        if size < 0 {
-            puts("cat: cannot read file\n");
-            return;
+        let mut a: int = 1;
+        while a < arg_count {
+            let mut size: int = fs_load_path(arg_ptr(a), raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+            if size < 0 {
+                puts("cat: cannot read file\n");
+                return;
+            }
+            print_text_words(as_ptr(raw(addr(fbuf))), size / 4);
+            a += 1;
         }
-        print_text_words(as_ptr(raw(addr(fbuf))), size / 4);
         return;
     }
     if cmd_is("write") {
@@ -314,6 +409,62 @@ fn shell_execute_line(nwords: int) {
             puts(arg_ptr(1));
             println();
         }
+        return;
+    }
+    if cmd_is("touch") {
+        if arg_count < 2 {
+            usage("touch <file>");
+            return;
+        }
+        let mut r: int = fs_create_file(arg_ptr(1), as_ptr(raw(addr(text_buf))), 0);
+        if r == 0 {
+            puts("touch: file exists or failed\n");
+        } else {
+            puts("created ");
+            puts(arg_ptr(1));
+            println();
+        }
+        return;
+    }
+    if cmd_is("cp") {
+        if arg_count < 3 {
+            usage("cp <src> <dst>");
+            return;
+        }
+        let mut r: int = shell_copy_file(arg_ptr(1), arg_ptr(2));
+        if r < 0 {
+            puts("cp: ");
+            shell_copy_error(r);
+        } else {
+            puts("copied ");
+            puts(arg_ptr(1));
+            puts(" to ");
+            puts(arg_ptr(2));
+            println();
+        }
+        return;
+    }
+    if cmd_is("mv") {
+        if arg_count < 3 {
+            usage("mv <src> <dst>");
+            return;
+        }
+        let mut r: int = shell_copy_file(arg_ptr(1), arg_ptr(2));
+        if r < 0 {
+            puts("mv: ");
+            shell_copy_error(r);
+            return;
+        }
+        let mut d: int = fs_delete(arg_ptr(1));
+        if d != 0 {
+            puts("mv: copied but could not remove source\n");
+            return;
+        }
+        puts("moved ");
+        puts(arg_ptr(1));
+        puts(" to ");
+        puts(arg_ptr(2));
+        println();
         return;
     }
     if cmd_is("edit") {
@@ -392,6 +543,44 @@ fn shell_execute_line(nwords: int) {
         shell_run_app(arg_ptr(1));
         return;
     }
+    if cmd_is("spawn") {
+        if arg_count < 2 {
+            usage("spawn <file.gx>");
+            return;
+        }
+        shell_spawn_app(arg_ptr(1));
+        return;
+    }
+    if cmd_is("wait") {
+        if arg_count >= 2 {
+            let mut pid: int = parse_int(arg_ptr(1));
+            if pid <= 0 || pid >= MAX_PROCS {
+                usage("wait [pid]");
+                return;
+            }
+            if proc_state[pid] == ST_FREE {
+                puts("wait: no such process\n");
+                return;
+            }
+            if proc_state[pid] == ST_READY || proc_state[pid] == ST_RUNNING ||
+               proc_state[pid] == ST_WAITING {
+                proc_wait_pid(pid);
+            }
+            if proc_state[pid] == ST_EXITED {
+                shell_report_exit(pid);
+                proc_reap(pid);
+            } else {
+                puts("wait: process still active\n");
+            }
+        } else {
+            shell_wait_all();
+        }
+        return;
+    }
+    if cmd_is("ps") {
+        shell_ps();
+        return;
+    }
     if cmd_is("sh") {
         if arg_count < 2 {
             usage("sh <script>");
@@ -428,6 +617,29 @@ fn shell_execute_line(nwords: int) {
         print_int((info >> 16) & 65535);
         println();
         puts("memory: 4 MiB RAM, 512-byte block device, GFS1 at LBA 512\n");
+        puts("scheduler: round-robin, quantum ");
+        print_int(sched_quantum);
+        puts(" timer ticks\n");
+        puts("context switches: ");
+        print_int(sched_switches);
+        puts(", timer IRQs: ");
+        print_int(sched_irqs);
+        puts(", yields: ");
+        print_int(sched_yields);
+        puts(", faults: ");
+        print_int(sched_faults);
+        println();
+        let mut active: int = 0;
+        for pid in 1..MAX_PROCS {
+            if proc_state[pid] != ST_FREE {
+                active += 1;
+            }
+        }
+        puts("user processes: ");
+        print_int(active);
+        puts(" (slots: ");
+        print_int(MAX_PROCS - 1);
+        puts(", 256 KiB each)\n");
         return;
     }
     puts("unknown command: ");

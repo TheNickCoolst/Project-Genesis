@@ -1,8 +1,13 @@
 # ROADMAP UND ENTWICKLUNGSPLAN
 
-Ausgangspunkt: funktionierender Stand 0.1.0 (18.12.2026), 138 Tests grün. Der Plan ist
-realistisch in Phasen gegliedert; Aufwände sind Schätzungen, keine Zeitzusagen. Leitlinie:
-zuerst Korrektheit/Isolation schaffen, dann Breite (Netz, PKG, IDE, DB), dann Self-Hosting
+Stand 20.12.2026: 176 Tests grün; Woche 1 (IR + lineare Registerallokation), das
+100-Punkte-Paket (lokaler O3-IR-Optimierer, Compound-Ops, Stdlib, Shell `touch`/`cp`/`mv`,
+mehrfaches `cat`, CLI-/fsck-/Runner-Erweiterungen) und der Kern von Woche 2
+(User-Mode-Erzwingung, Base-and-Bound-Slots, Syscall-ABI, Prozess-PCB, Round-Robin-
+Timer-Scheduler) sind umgesetzt. Offen aus Woche 2: Dateisyscall-ABI (open/read/write/
+close/brk), Prioritäten-Scheduler und Zeitlimits. Der Plan ist realistisch in Phasen
+egegliedert; Aufwände sind Schätzungen, keine Zeitzusagen. Leitlinie: zuerst
+Korrektheit/Isolation schaffen, dann Breite (Netz, PKG, IDE, DB), dann Self-Hosting
 und Hardware.
 
 ## Nächste 30 Tage — Vom Demosystem zur belastbaren Plattform
@@ -10,27 +15,44 @@ und Hardware.
 **Ziel:** Compiler mit IR/Regalloc, erste Prozess-/Isolation-Grundlagen, Testabdeckung
 auf ~300 substanzielle Tests, alle bekannten P1-Schulden begonnen oder gelöst.
 
-1. **Woche 1 — Compiler-IR und Registerallokation (TD-03, TD-06)**
-   - 3-Adress-/SSA-IR mit CFG, Liveness, Linear-Scan-Registerallokation für `a0..a7,
-     t0..t2`, Peephole; Bounds-Check-Elimination für nachweisbar sichere Indizes.
-   - Differentialtests O0 vs. O2 auf generierten Programmen; Benchmarks dynamische
-     Instruktionen/Größe vorher/nachher (ersetzt bisherige wirkungslose O2/O3).
-   - Akzeptanzkriterium: mind. 20 % weniger dynamische Instruktionen bei `fib`/`sort`
-     ohne Verhaltensabweichung (Zahl erst nach Messung festlegen).
-2. **Woche 2 — Prozessmodell, User-Mode, Syscalls (TD-01, TD-02)**
-   - Kernel: Prozess-PCB, Zustände, getrennter Kernel-/User-Stack, `ecall`-ABI
-     (`write`, `read`, `open/close/read/write`, `exit`, `brk`), User-Mode-Erzwingung,
-     App-Loader im User-Mode, MMIO nur über Kernel.
-   - Round-Robin + Priority-Scheduler mit Timer-IRQ; Kontextwechsel zählen.
-   - Tests: Isolation (App kann MMIO/Kernel-Speicher nicht lesen/schreiben), Syscall-
-     Validierung, Scheduling-Reihenfolge, Zeitlimit.
+1. **Woche 1 — Compiler-IR und Registerallokation (TD-03, TD-06) — erledigt 18.12.2026**
+   - Umgesetzt: 3-Adress-TAC-IR (nicht SSA) mit CFG/Liveness, lineare Scan-Allokation
+     auf `a0..a7,t0` (`t1,t2` Scratch), Spills, Peepholes; Bounds-Check-Elimination nur
+     für konstante Indizes; Differentialtests (9 feste Quellen, 24 generiert, Apps) und
+     Vorher/Nachher-Benchmarks (`BENCHMARKS.md` Abschnitt 4).
+   - Messung: `fib` −62,1 % dynamische Instruktionen (Abnahme ≥ 20 % erfüllt), Apps
+     −57 bis −60 % Größe, −62 bis −88 % Instruktionen; seit 19.12.2026 führt O3
+     zusätzlich lokale IR-Pässe aus (Falten, Identitäten, Copy-/Konstanten-Propagation,
+     DCE, Jump-Threading; O2 bleibt Baseline). O3-vs-O2-Benchmark 19.12.2026:
+     Größe −0,53 bis −1,05 %, dynamische Instruktionen −0,24 bis −1,44 % (vier Apps;
+     `BENCHMARKS.md` Abschnitt 5).
+   - Offen: CSE/LICM/Inlining, SSA/Coalescing/Splitting, Bounds-Check-Elimination
+     für dynamische Schleifenindizes, größere O3-Gewinne.
+2. **Woche 2 — Prozessmodell, User-Mode, Syscalls (TD-01, TD-02) — teilweise erledigt 20.12.2026**
+   - **Umgesetzt:** Prozess-PCB (8 PIDs, 7 User-Slots), Zustände, Kontextwechsel,
+     getrennte Kernel-/Trap-Stacks, User-Mode-Erzwingung über `UBASE`/`USIZE`,
+     privilegierte Instruktionen/CSRs, MMIO-Sperre, App-Loader in Slots, Fault-Recovery
+     pro Prozess, Syscall-ABI (`YIELD`, `EXIT`, `PUTC`, `GETC`, `TICKS`, `RANDOM`,
+     `GETPID`, `GFX_FLUSH`, `GFX_INFO`, `WRITE(fd,ptr,words)`, `TIMER_HI`), Tabellen-
+     voll-Fehler, Round-Robin mit Timer-IRQ (Quantum 2000 Timer-Ticks), `spawn`/`wait [pid]`/`ps`;
+     Review-Härtung: Slot-Wiederverwendung vollständig genullt, `SCRATCH` beim Wechsel
+     genullt, Timer-Uhrbasis vereinheitlicht, Kernel-Fault-Klassifikation über
+     vorherigen Privilegienmodus.
+   - **Tests:** 5 neue CPU-Tests (Fenster/Grenzen/Privilegien/Kontext/Timer inkl.
+     nicht-deterministischer Uhrbasis), 1 neuer Sprachtest (Builtins/Backends), 5 neue
+     Boot-Tests (Isolation/Fault/Syscall-ABI, Timer-Präemption, Yield/`wait PID`,
+     7-Slot-Grenze, Slot-Wiederverwendung/`SCRATCH`); voll 176/176, fast 174+2 skip.
+   - **Offen:** Dateisyscalls (`open/close/read/write` auf GFS, `brk`), Prioritäten-/
+     MLFQ-Scheduler, Zeitlimits/Ressourcenlimits, Threads, IPC/Signale, MMU/Paging,
+     Heap, Guard-Pages/W^X.
 3. **Woche 3 — Speicherverwaltung (TD-04, TD-16)**
    - Physischer Allokator (Bitmap/Buddy), Seitentabellen/Adressräume, Copy-on-Write,
      Heap (Free-List + Slab), Stack-Guard, Nullseiten-Schutz.
    - Extreme-Speicher-/Fragmentierungstests, OOM-Verhalten, Prozess-Isolationstests.
 4. **Woche 4 — Dateisystem-Härtung + Sprache (TD-07, TD-08)**
    - GFS2: Extent-Listen oder Journal/COW, geordnete Metadaten, Power-Loss-Simulation
-     im Host, fsck-Reparatur für einfache Fälle, Verzeichnis-Löschen korrigieren.
+     im Host, fsck-Reparatur für einfache Fälle (Gast-Verzeichnis-Löschen, IR/Regalloc
+     und lokale O3-Pässe sind erledigt; strukturelle fsck-Erkennung im Host existiert).
    - Sprache: Byte-String-Typ, Structs, `enum`, dynamischer Array-Typ/Heap-API,
      Testframework in Genesis; Stdlib-Erweiterung.
    - Regression + Benchmark-Berichte aktualisieren; Doku nachziehen.

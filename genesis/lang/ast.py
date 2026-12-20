@@ -102,7 +102,7 @@ class LetStmt(Node):
 @dataclass
 class AssignStmt(Node):
     target: Any
-    op: str  # =, +=, -=, *=, /=, %=
+    op: str  # =, +=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
     value: Any
 
 

@@ -225,6 +225,48 @@ class TestGFSCorruptionAndTools(unittest.TestCase):
         raw = text_to_words("A\n")
         self.assertEqual(struct.unpack("<3I", raw), (65, 10, 0))
 
+    def test_fsck_detects_structural_corruption(self):
+        # Overlapping block extent: second file points at the first file's block.
+        img = self.make_image()
+        hello = img._read_inode(img.dir_find(1, "hello.txt"))
+        bin_ino = img.dir_find(1, "bin")
+        bin_inode = img._read_inode(bin_ino)
+        img._write_inode(bin_ino, 1, bin_inode["size"], hello["first"])
+        self.assertNotEqual(GFSImage(bytes(img.data), validate=False).fsck(quiet=True), 0)
+
+        # Duplicate directory name in the root directory.
+        img = self.make_image()
+        root = img._read_inode(ROOT_INODE)
+        block = root["first"]
+        raw = bytearray(img._read_block(block))
+        raw[32:32 + 24] = raw[0:24]
+        img._write_block(block, bytes(raw))
+        self.assertNotEqual(GFSImage(bytes(img.data), validate=False).fsck(quiet=True), 0)
+
+        # Entry kind does not match the child inode kind.
+        img = self.make_image()
+        root = img._read_inode(ROOT_INODE)
+        block = root["first"]
+        raw = bytearray(img._read_block(block))
+        struct.pack_into("<I", raw, 28, 2)
+        img._write_block(block, bytes(raw))
+        self.assertNotEqual(GFSImage(bytes(img.data), validate=False).fsck(quiet=True), 0)
+
+        # Directory entry references an out-of-range inode number.
+        img = self.make_image()
+        root = img._read_inode(ROOT_INODE)
+        block = root["first"]
+        raw = bytearray(img._read_block(block))
+        struct.pack_into("<I", raw, 24, 500)
+        img._write_block(block, bytes(raw))
+        self.assertNotEqual(GFSImage(bytes(img.data), validate=False).fsck(quiet=True), 0)
+
+        # Huge directory size with an invalid extent must fail fast, not iterate 2^32 entries.
+        img = self.make_image()
+        root = img._read_inode(ROOT_INODE)
+        img._write_inode(ROOT_INODE, 2, 0xFFFFFFFF, root["first"])
+        self.assertNotEqual(GFSImage(bytes(img.data), validate=False).fsck(quiet=True), 0)
+
     def test_power_loss_like_truncation_fails_cleanly(self):
         fs = self.make_image()
         boot = b"B" * 16
