@@ -1,6 +1,6 @@
 # 500 Ideen für GENESIS
 Stand: 21.12.2026. Diese Liste ist ein Ideen-Backlog. **Nicht alle Punkte sind umgesetzt.**
-Umgesetzt bisher: 11 Ideen — `wc` (mit Wörtern), `head`, `tail`, `grep` (mit `-n` und `-c`),
+Umgesetzt bisher: 12 Ideen — `wc` (mit Wörtern), `head`, `tail`, `grep` (mit `-n` und `-c`),
 `rm <file>...`, `touch <file>...`, `calc`, `sleep` (siehe `CHANGELOG.md`). Die übrigen
 Punkte sind offen.
 

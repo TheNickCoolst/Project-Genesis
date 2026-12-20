@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (`grep -v`, autonome PR-Automatik)
+
+### Shell (`os/shell.gen`)
+- **`grep -v <text> <file>`:** zeigt Zeilen ohne Treffer; abschließende neue Zeile
+  erzeugt keine leere Extra-Zeile. Help/Usage auf `grep [-n|-c|-v] <text> <file>`
+  erweitert.
+
+### Automatik
+- `.github/workflows/ci.yml`: Fast-Testsuite + Manifest-Test bei PR und Push auf `main`.
+- `.github/workflows/auto-merge.yml`: merged PRs mit Label `autopr` nach grünem CI
+  (`workflow_run`) per Squash und löscht den Branch.
+- `tools/autopr.sh`: legt Branch/Commit/PR mit Label `autopr` an; `AUTOMATION.md`.
+- Erste PRs: #2 (Automatik, CI grün in 3m10s), #3 (Signale/IPC/Heap/Shell, CI grün
+  in 4m9s, automatisch gemerged 23:49:46Z), #4 (`grep -v`).
+
+### Tests
+- `test_shell_copy_move_touch_and_multicat` um `grep -v` erweitert (2 Fälle).
+- Lokal nur dieser Boot-Test gelaufen (grün, 3,678 s); die vollständige Suite wurde
+  nach `grep -v` nicht erneut lokal gestartet (CI-Fast-Lauf prüft sie).
+- Image-SHA256 `106b2fa8a9dabda1f22b0557ff402aa645bd296b8d4b21176048b218d082105f`,
+  Kernel 174.340 B (Code 114.648, Daten 59.652).
+
 ## Unveröffentlicht — 21.12.2026 (Shell: `tail`, `calc`, `sleep`, `wc`-Wörter, `grep -n/-c`)
 
 ### Shell (`os/shell.gen`, 31 Befehle)

@@ -40,7 +40,7 @@ Nützliche Shell-Befehle nach dem Boot: `help`, `ls`, `cat readme.txt [datei2 �
 `touch`, `cp`, `mv`, `edit`, `rm`, `mkdir`, `stat`,
 `run hello.gx|calc.gx|fib.gx|guess.gx|sort.gx|monitor.gx|desktop.gx|shapes.gx`,
 `spawn <app.gx>`, `wait [pid]`, `ps`, `prio <pid> <0..2>`, `limit <pid> <n>`,
-`kill <pid> [sig]`, `wc`, `head`, `tail`, `grep [-n|-c]`, `calc`, `sleep`, `sh demo.sh`, `fsck`,
+`kill <pid> [sig]`, `wc`, `head`, `tail`, `grep [-n|-c|-v]`, `calc`, `sleep`, `sh demo.sh`, `fsck`,
 `history`, `sysinfo`, `exit`.
 Apps laufen im User-Modus in eigenen 256-KiB-Slots; die Shell ist PID 0 und der
 Prioritäts-Round-Robin-Scheduler präemptiert User-Prozesse per Timer (Quantum 1000/2000/4000
@@ -96,7 +96,7 @@ Details, Einschränkungen und offene Punkte stehen in [FINAL_REPORT.md](FINAL_RE
 ## Ideen-Backlog
 
 - `IDEAS_500.md` enthält 500 nummerierte Ideen in 25 Gruppen (Stand 21.12.2026).
-  Davon umgesetzt: 11 Ideen (Shell-Werkzeuge `wc`, `head`, `tail`, `grep` mit `-n`/`-c`,
+  Davon umgesetzt: 12 Ideen (Shell-Werkzeuge `wc`, `head`, `tail`, `grep` mit `-n`/`-c`,
   `rm`/`touch` mit mehreren Argumenten, `calc`, `sleep`); die übrigen Punkte sind offen.
 
 ## Projektstruktur

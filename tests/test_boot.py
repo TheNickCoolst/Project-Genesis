@@ -109,6 +109,8 @@ class TestBootIntegration(unittest.TestCase):
             "grep -n beta lines.txt\n"
             "grep -c two lines.txt\n"
             "grep -c zzz lines.txt\n"
+            "grep -v beta lines.txt\n"
+            "grep -v zzz lines.txt\n"
             "calc 12 + 5\n"
             "calc 7 - 9\n"
             "calc 6 * 7\n"
@@ -136,7 +138,7 @@ class TestBootIntegration(unittest.TestCase):
                          "lines.txt 31 chars 6 words 3 lines 128 bytes",
                          "wc: cannot read file",
                          "head: cannot read file", "grep: no match",
-                         "grep [-n|-c] <text> <file>", "created t1.txt", "created t2.txt",
+                         "grep [-n|-c|-v] <text> <file>", "created t1.txt", "created t2.txt",
                          "tail: cannot read file", "2:beta two",
                          "calc: division by zero", "calc <a> <op> <b>",
                          "removed a.txt", "removed c.txt", "removed empty.txt",
@@ -158,6 +160,10 @@ class TestBootIntegration(unittest.TestCase):
         self.assertEqual(grepc_sec, "1\n")
         grepc0_sec = out.split("genesis> grep -c zzz lines.txt\n", 1)[-1].split("genesis>", 1)[0]
         self.assertEqual(grepc0_sec, "0\n")
+        grepv_sec = out.split("genesis> grep -v beta lines.txt\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(grepv_sec, "alpha one\ngamma three\n")
+        grepv0_sec = out.split("genesis> grep -v zzz lines.txt\n", 1)[-1].split("genesis>", 1)[0]
+        self.assertEqual(grepv0_sec, "alpha one\nbeta two\ngamma three\n")
         calc_sec = out.split("genesis> calc 12 + 5\n", 1)[-1].split("genesis> help", 1)[0]
         self.assertEqual(calc_sec,
                          "17\ngenesis> calc 7 - 9\n-2\ngenesis> calc 6 * 7\n42\n"
