@@ -1,0 +1,603 @@
+// GENESIS-STD — standard library written in the Genesis language.
+// Low-level builtins (addr, read32, write32, read8, write8, exit) are
+// provided by GENESIS-CC. Everything else is ordinary Genesis code.
+
+const CONSOLE_TX: int = 0x10000000;
+const CONSOLE_RX: int = 0x10000004;
+const TIMER_LO: int = 0x10000008;
+const TIMER_HI: int = 0x1000000c;
+const HALT_MMIO: int = 0x10000010;
+const RANDOM_MMIO: int = 0x10000014;
+const BLK_SECTOR: int = 0x10001000;
+const BLK_ADDR: int = 0x10001004;
+const BLK_COUNT: int = 0x10001008;
+const BLK_CMD: int = 0x1000100c;
+const BLK_STATUS: int = 0x10001010;
+const GFX_INFO: int = 0x10002000;
+const GFX_FLUSH: int = 0x10002004;
+const FB_BASE: int = 0x20000000;
+const FB_WIDTH: int = 320;
+const FB_HEIGHT: int = 200;
+
+// Syscall ABI (see ABI_SPECIFICATION.md): a7 = number, a0..a3 = arguments,
+// result in a0.
+const CSR_STATUS: int = 0x100;
+const SYS_YIELD: int = 0;
+const SYS_EXIT: int = 1;
+const SYS_PUTC: int = 2;
+const SYS_GETC: int = 3;
+const SYS_TICKS: int = 4;
+const SYS_RANDOM: int = 5;
+const SYS_GETPID: int = 6;
+const SYS_GFX_FLUSH: int = 7;
+const SYS_GFX_INFO: int = 8;
+const SYS_WRITE: int = 9;
+const SYS_TIMER_HI: int = 10;
+
+fn in_user_mode() -> bool {
+    return (csrr(CSR_STATUS) & 1) != 0;
+}
+
+fn sys_yield() -> int {
+    return syscall(SYS_YIELD, 0, 0, 0, 0);
+}
+
+fn sys_exit(code: int) -> int {
+    return syscall(SYS_EXIT, code, 0, 0, 0);
+}
+
+fn sys_getpid() -> int {
+    return syscall(SYS_GETPID, 0, 0, 0, 0);
+}
+
+fn sys_write(fd: int, buf: ptr, words: int) -> int {
+    return syscall(SYS_WRITE, fd, raw(buf), words, 0);
+}
+
+fn putc(c: int) {
+    if in_user_mode() {
+        syscall(SYS_PUTC, c, 0, 0, 0);
+    } else {
+        write32(CONSOLE_TX, c);
+    }
+}
+
+fn getc() -> int {
+    if in_user_mode() {
+        return syscall(SYS_GETC, 0, 0, 0, 0);
+    }
+    return read32(CONSOLE_RX);
+}
+
+fn puts(p: ptr) {
+    if in_user_mode() {
+        let mut n: int = str_len(p);
+        if n > 0 {
+            syscall(SYS_WRITE, 1, raw(p), n, 0);
+        }
+        return;
+    }
+    let mut a: int = raw(p);
+    let mut c: int = read32(a);
+    while c != 0 {
+        putc(c);
+        a = a + 4;
+        c = read32(a);
+    }
+}
+
+fn println() {
+    putc(10);
+}
+
+fn print_bool(b: bool) {
+    if b {
+        puts("true");
+    } else {
+        puts("false");
+    }
+}
+
+fn print_int(x: int) {
+    let mut v: int = x;
+    if v < 0 {
+        putc(45);
+        if v == 0 - 2147483647 - 1 {
+            puts("2147483648");
+            return;
+        }
+        v = 0 - v;
+    }
+    if v == 0 {
+        putc(48);
+        return;
+    }
+    let mut digits: [int; 12];
+    let mut n: int = 0;
+    while v > 0 {
+        digits[n] = v % 10;
+        n = n + 1;
+        v = v / 10;
+    }
+    while n > 0 {
+        n = n - 1;
+        putc(48 + digits[n]);
+    }
+}
+
+fn print_hex(x: int) {
+    puts("0x");
+    let mut shift: int = 28;
+    while shift >= 0 {
+        let mut d: int = (x >> shift) & 15;
+        if d < 10 {
+            putc(48 + d);
+        } else {
+            putc(55 + d);
+        }
+        shift = shift - 4;
+    }
+}
+
+fn print_ln_int(x: int) {
+    print_int(x);
+    println();
+}
+
+fn str_len(p: ptr) -> int {
+    let mut a: int = raw(p);
+    let mut n: int = 0;
+    while read32(a + n * 4) != 0 {
+        n = n + 1;
+    }
+    return n;
+}
+
+fn str_eq(a: ptr, b: ptr) -> bool {
+    let mut ia: int = raw(a);
+    let mut ib: int = raw(b);
+    let mut ca: int = read32(ia);
+    let mut cb: int = read32(ib);
+    while ca != 0 && cb != 0 {
+        if ca != cb {
+            return false;
+        }
+        ia = ia + 4;
+        ib = ib + 4;
+        ca = read32(ia);
+        cb = read32(ib);
+    }
+    return ca == cb;
+}
+
+// Copy src into dst, including terminator, if it fits in cap words. Returns length copied.
+fn str_copy(dst: ptr, src: ptr, cap: int) -> int {
+    let mut ia: int = raw(src);
+    let mut id: int = raw(dst);
+    let mut n: int = 0;
+    let mut c: int = read32(ia);
+    while c != 0 && n + 1 < cap {
+        write32(id, c);
+        id = id + 4;
+        ia = ia + 4;
+        n = n + 1;
+        c = read32(ia);
+    }
+    if cap > 0 {
+        write32(id, 0);
+    }
+    return n;
+}
+
+fn str_starts(p: ptr, prefix: ptr) -> bool {
+    let mut a: int = raw(p);
+    let mut b: int = raw(prefix);
+    let mut cb: int = read32(b);
+    while cb != 0 {
+        if read32(a) != cb {
+            return false;
+        }
+        a = a + 4;
+        b = b + 4;
+        cb = read32(b);
+    }
+    return true;
+}
+
+// Compare two word strings: -1, 0, +1
+fn str_cmp(a: ptr, b: ptr) -> int {
+    let mut ia: int = raw(a);
+    let mut ib: int = raw(b);
+    let mut ca: int = read32(ia);
+    let mut cb: int = read32(ib);
+    while ca != 0 && cb != 0 {
+        if ca < cb {
+            return 0 - 1;
+        }
+        if ca > cb {
+            return 1;
+        }
+        ia = ia + 4;
+        ib = ib + 4;
+        ca = read32(ia);
+        cb = read32(ib);
+    }
+    if ca == cb {
+        return 0;
+    }
+    if ca == 0 {
+        return 0 - 1;
+    }
+    return 1;
+}
+
+fn mem_zero(p: ptr, words: int) {
+    let mut a: int = raw(p);
+    let mut i: int = 0;
+    while i < words {
+        write32(a, 0);
+        a = a + 4;
+        i = i + 1;
+    }
+}
+
+fn mem_copy(dst: ptr, src: ptr, words: int) {
+    let mut d: int = raw(dst);
+    let mut s: int = raw(src);
+    let mut i: int = 0;
+    while i < words {
+        write32(d, read32(s));
+        d = d + 4;
+        s = s + 4;
+        i = i + 1;
+    }
+}
+
+// Returns characters read (up to max-1), or -1 on immediate EOF.
+// Always NUL-terminates when max > 0.
+fn read_line(buf: ptr, max: int) -> int {
+    let mut a: int = raw(buf);
+    let mut n: int = 0;
+    let mut c: int = getc();
+    if c < 0 {
+        if max > 0 {
+            write32(a, 0);
+        }
+        return 0 - 1;
+    }
+    while n < max - 1 {
+        if c < 0 {
+            break;
+        }
+        if c == 10 {
+            putc(10);
+            break;
+        }
+        if c == 13 {
+            c = getc();
+            continue;
+        }
+        if c == 8 || c == 127 {
+            if n > 0 {
+                n = n - 1;
+                putc(8);
+                putc(32);
+                putc(8);
+            }
+            c = getc();
+            continue;
+        }
+        write32(a + n * 4, c);
+        n = n + 1;
+        putc(c);
+        c = getc();
+    }
+    write32(a + n * 4, 0);
+    return n;
+}
+
+// Convert a decimal string to an int. Sets ok through return 0? Returns value, 0 on error.
+fn parse_int(p: ptr) -> int {
+    let mut a: int = raw(p);
+    let mut sign: int = 1;
+    let mut c: int = read32(a);
+    let mut value: int = 0;
+    if c == 45 {
+        sign = 0 - 1;
+        a = a + 4;
+        c = read32(a);
+    }
+    while c >= 48 && c <= 57 {
+        value = value * 10 + (c - 48);
+        a = a + 4;
+        c = read32(a);
+    }
+    return value * sign;
+}
+
+fn blk_read(sector: int, buf: ptr) -> int {
+    write32(BLK_SECTOR, sector);
+    write32(BLK_ADDR, raw(buf));
+    write32(BLK_COUNT, 1);
+    write32(BLK_CMD, 1);
+    return read32(BLK_STATUS);
+}
+
+fn blk_write(sector: int, buf: ptr) -> int {
+    write32(BLK_SECTOR, sector);
+    write32(BLK_ADDR, raw(buf));
+    write32(BLK_COUNT, 1);
+    write32(BLK_CMD, 2);
+    return read32(BLK_STATUS);
+}
+
+fn blk_read_many(sector: int, addr: int, count: int) -> int {
+    write32(BLK_SECTOR, sector);
+    write32(BLK_ADDR, addr);
+    write32(BLK_COUNT, count);
+    write32(BLK_CMD, 1);
+    return read32(BLK_STATUS);
+}
+
+fn blk_write_many(sector: int, addr: int, count: int) -> int {
+    write32(BLK_SECTOR, sector);
+    write32(BLK_ADDR, addr);
+    write32(BLK_COUNT, count);
+    write32(BLK_CMD, 2);
+    return read32(BLK_STATUS);
+}
+
+// FNV-1a 32-bit over a byte range in RAM.
+fn fnv1a(addr: int, length: int) -> int {
+    let mut h: int = 0x811c9dc5;
+    let mut p: int = addr;
+    let mut left: int = length;
+    while left > 0 {
+        h = h ^ read8(p);
+        h = h * 0x01000193;
+        p = p + 1;
+        left = left - 1;
+    }
+    return h;
+}
+
+fn ticks() -> int {
+    if in_user_mode() {
+        return syscall(SYS_TICKS, 0, 0, 0, 0);
+    }
+    return read32(TIMER_LO);
+}
+
+fn timer_hi() -> int {
+    if in_user_mode() {
+        return syscall(SYS_TIMER_HI, 0, 0, 0, 0);
+    }
+    return read32(TIMER_HI);
+}
+
+fn random() -> int {
+    if in_user_mode() {
+        return syscall(SYS_RANDOM, 0, 0, 0, 0);
+    }
+    return read32(RANDOM_MMIO);
+}
+
+fn gfx_info() -> int {
+    if in_user_mode() {
+        return syscall(SYS_GFX_INFO, 0, 0, 0, 0);
+    }
+    return read32(GFX_INFO);
+}
+
+fn gfx_flush() {
+    if in_user_mode() {
+        syscall(SYS_GFX_FLUSH, 0, 0, 0, 0);
+    } else {
+        write32(GFX_FLUSH, 1);
+    }
+}
+
+// Insertion sort over word-addressable int array at p.
+fn sort_ints(p: ptr, n: int) {
+    let mut base: int = raw(p);
+    let mut i: int = 1;
+    while i < n {
+        let mut key: int = read32(base + i * 4);
+        let mut j: int = i - 1;
+        while j >= 0 && read32(base + j * 4) > key {
+            write32(base + (j + 1) * 4, read32(base + j * 4));
+            j = j - 1;
+        }
+        write32(base + (j + 1) * 4, key);
+        i = i + 1;
+    }
+}
+
+fn search_ints(p: ptr, n: int, needle: int) -> int {
+    let mut base: int = raw(p);
+    let mut i: int = 0;
+    while i < n {
+        if read32(base + i * 4) == needle {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn swap_ints(p: ptr, i: int, j: int) {
+    let mut base: int = raw(p);
+    let mut a: int = read32(base + i * 4);
+    let mut b: int = read32(base + j * 4);
+    write32(base + i * 4, b);
+    write32(base + j * 4, a);
+}
+
+fn min_int(a: int, b: int) -> int {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn max_int(a: int, b: int) -> int {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn clamp(x: int, lo: int, hi: int) -> int {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn abs_int(x: int) -> int {
+    if x < 0 {
+        return 0 - x;
+    }
+    return x;
+}
+
+fn gcd(a: int, b: int) -> int {
+    let mut x: int = a;
+    let mut y: int = b;
+    while y != 0 {
+        let mut t: int = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
+}
+
+fn lcm(a: int, b: int) -> int {
+    if a == 0 || b == 0 {
+        return 0;
+    }
+    return abs_int((a / gcd(a, b)) * b);
+}
+
+fn sign_int(x: int) -> int {
+    if x < 0 {
+        return 0 - 1;
+    }
+    if x > 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn pow_int(base: int, exp: int) -> int {
+    let mut result: int = 1;
+    let mut b: int = base;
+    let mut e: int = exp;
+    if e < 0 {
+        return 0;
+    }
+    while e > 0 {
+        if (e & 1) != 0 {
+            result = result * b;
+        }
+        b = b * b;
+        e = e >> 1;
+    }
+    return result;
+}
+
+fn is_digit(c: int) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn is_space(c: int) -> bool {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+// Word index of needle in p, or -1. Empty needle matches at 0.
+fn str_find(p: ptr, needle: ptr) -> int {
+    let mut nlen: int = str_len(needle);
+    let mut plen: int = str_len(p);
+    if nlen == 0 {
+        return 0;
+    }
+    let mut base: int = raw(p);
+    let mut nbase: int = raw(needle);
+    let mut i: int = 0;
+    while i + nlen <= plen {
+        let mut j: int = 0;
+        let mut ok: bool = true;
+        while j < nlen {
+            if read32(base + (i + j) * 4) != read32(nbase + j * 4) {
+                ok = false;
+                j = nlen;
+            } else {
+                j = j + 1;
+            }
+        }
+        if ok {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn str_contains(p: ptr, needle: ptr) -> bool {
+    return str_find(p, needle) >= 0;
+}
+
+fn str_ends(p: ptr, suffix: ptr) -> bool {
+    let mut plen: int = str_len(p);
+    let mut slen: int = str_len(suffix);
+    if slen > plen {
+        return false;
+    }
+    return str_eq(as_ptr(raw(p) + (plen - slen) * 4), suffix);
+}
+
+fn str_index_of_char(p: ptr, ch: int) -> int {
+    let mut base: int = raw(p);
+    let mut i: int = 0;
+    while true {
+        let mut c: int = read32(base + i * 4);
+        if c == 0 {
+            return 0 - 1;
+        }
+        if c == ch {
+            return i;
+        }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+fn str_count_char(p: ptr, ch: int) -> int {
+    let mut base: int = raw(p);
+    let mut i: int = 0;
+    let mut count: int = 0;
+    while true {
+        let mut c: int = read32(base + i * 4);
+        if c == 0 {
+            break;
+        }
+        if c == ch {
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return count;
+}
+
+fn print_ln_hex(x: int) {
+    print_hex(x);
+    println();
+}
+
+fn print_ln_bool(b: bool) {
+    print_bool(b);
+    println();
+}

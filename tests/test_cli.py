@@ -1,0 +1,265 @@
+"""End-to-end command-line interface tests."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def cli(*args: str, input_text: str | None = None, timeout: int = 60):
+    return subprocess.run([sys.executable, "-m", "genesis", *args], cwd=ROOT,
+                          input=input_text, capture_output=True, text=True, timeout=timeout)
+
+
+class TestCLI(unittest.TestCase):
+    def test_version_and_isa_doc(self):
+        r = cli("--version")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("GENESIS", r.stdout)
+        r = cli("isa-doc")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("# GENESIS-ISA", r.stdout)
+        self.assertIn("| `0x13` | `div`", r.stdout)
+
+    def test_compile_run_and_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "prog.gen"
+            out = Path(tmp) / "prog.gex"
+            obj = Path(tmp) / "prog.geno"
+            src.write_text("""
+            use std;
+            fn main() -> int {
+                print_int(6 * 7);
+                println();
+                return 42;
+            }
+            """)
+            r = cli("compile", str(src), "-o", str(out), "--obj", str(obj), "--opt", "2")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(out.is_file() and obj.is_file())
+            self.assertIn("compiled", r.stdout)
+            r = cli("run", str(out))
+            self.assertEqual(r.returncode, 42, r.stderr)
+            self.assertEqual(r.stdout, "42\n")
+            r = cli("info", str(out))
+            self.assertIn("magic", r.stdout)
+            r = cli("info", str(obj))
+            self.assertIn("object entry", r.stdout)
+            bad = Path(tmp) / "bad.gen"
+            bad.write_text("fn main() -> int { let x: int = 1; x = 2; return x; }")
+            r = cli("compile", str(bad), "-o", str(Path(tmp) / "bad.gex"))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("error[types]", r.stderr)
+            self.assertIn("immutable", r.stderr)
+            r = cli("compile", str(Path(tmp) / "missing.gen"))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("compile error", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_asm_link_disasm_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "p.asm"
+            obj = Path(tmp) / "p.geno"
+            exe = Path(tmp) / "p.gex"
+            src.write_text("""
+            .global _start
+            .text
+            _start:
+              movi a0, 5
+              addi a0, a0, 4
+              call twice
+              exit a0
+            twice:
+              add a0, a0, a0
+              ret
+            """)
+            r = cli("asm", str(src), "-o", str(obj))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("link", str(obj), "-o", str(exe), "--entry", "_start")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("disasm", str(exe), "--info")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("movi a0, 5", r.stdout)
+            self.assertIn("jal lr", r.stdout)
+            self.assertIn("magic", r.stdout)
+            r = cli("run", str(exe))
+            self.assertEqual(r.returncode, 18, r.stderr)
+
+    def test_debugger_and_profile_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "loop.gen"
+            exe = Path(tmp) / "loop.gex"
+            src.write_text("fn main() -> int { let mut s: int = 0; for i in 1..=5 { s += i; } return s; }")
+            r = cli("compile", str(src), "-o", str(exe), "--quiet")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("profile", str(exe))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("top opcodes", r.stdout)
+            self.assertIn("steps=", r.stdout)
+            # Scripted debugger session: list registers, single-step 3 times, continue, quit.
+            commands = "r\ns\ns\ns\nc 100000\nq\n"
+            r = cli("debug", str(exe), input_text=commands)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("GENESIS-DEBUG", r.stdout)
+            self.assertIn("stop: halted", r.stdout)
+
+    def test_fsck_cli_on_boot_image(self):
+        image = ROOT / "build" / "genesis.img"
+        if not image.is_file():
+            self.skipTest("boot image not built")
+        r = cli("fsck", str(image))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("fsck: clean", r.stdout)
+
+    def test_info_gfs_images_and_unknown_format(self):
+        from tools.mkfs import GFSImage, build_disk_image
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "fs.img"
+            raw.write_bytes(bytes(GFSImage().data))
+            r = cli("info", str(raw))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("GFS1 filesystem", r.stdout)
+            self.assertIn("genesis fsck", r.stdout)
+            disk = Path(tmp) / "disk.img"
+            kernel = b"GEX1" + b"\x00" * 28 + b"K" * 64
+            disk.write_bytes(build_disk_image(b"B" * 16, kernel, GFSImage()))
+            r = cli("info", str(disk))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("disk image", r.stdout)
+            self.assertIn("GFS1 filesystem", r.stdout)
+            self.assertIn("genesis fsck", r.stdout)
+            unknown = Path(tmp) / "unknown.bin"
+            unknown.write_bytes(b"not a genesis file")
+            r = cli("info", str(unknown))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("unrecognized file format", r.stderr)
+            self.assertEqual(r.stdout, "")
+            r = cli("info", str(Path(tmp) / "missing.bin"))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("info error", r.stderr)
+            for suffix, payload in (("bad.gex", b"GEX1" + b"\x00" * 10),
+                                    ("bad.geno", b"GENO" + b"\x00" * 5)):
+                broken = Path(tmp) / suffix
+                broken.write_bytes(payload)
+                r = cli("info", str(broken))
+                self.assertEqual(r.returncode, 1, suffix)
+                self.assertIn("info error", r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(r.stdout, "")
+            short_disk = Path(tmp) / "short_disk.img"
+            short_disk.write_bytes(b"\x00" * (512 * 512) + struct.pack("<I", 0x31465347))
+            r = cli("info", str(short_disk))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("info error", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_compile_backend_option_and_link_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "ok.gen"
+            src.write_text("fn main() -> int { return 6 * 7; }")
+            exe = Path(tmp) / "ok.gex"
+            r = cli("compile", str(src), "-o", str(exe), "--opt", "3", "--backend", "ir")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("backend=ir", r.stdout)
+            self.assertIn("opt=3", r.stdout)
+            self.assertIn("ir_opt_", r.stdout)
+            r = cli("run", str(exe))
+            self.assertEqual(r.returncode, 42, r.stderr)
+            r = cli("compile", str(src), "-o", str(exe), "--opt", "2", "--backend", "stack")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("backend=stack", r.stdout)
+            bad_asm = Path(tmp) / "bad.asm"
+            bad_obj = Path(tmp) / "bad.geno"
+            bad_exe = Path(tmp) / "bad.gex"
+            bad_asm.write_text("""
+            .global _start
+            .text
+            _start:
+              call missing_symbol
+              exit zero
+            """)
+            r = cli("asm", str(bad_asm), "-o", str(bad_obj))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("link", str(bad_obj), "-o", str(bad_exe))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("link error", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
+    def test_cli_misc_outputs_and_test_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "prog.gen"
+            src.write_text("fn main() -> int { return 42; }")
+            exe = Path(tmp) / "prog.gex"
+            r = cli("compile", str(src), "-o", str(exe), "--quiet")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            profile_json = Path(tmp) / "profile.json"
+            r = cli("profile", str(exe), "--json", str(profile_json))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            prof = json.loads(profile_json.read_text(encoding="utf-8"))
+            self.assertGreater(prof["steps"], 0)
+            self.assertEqual(prof["exit_code"], 42)
+            self.assertIn("opcodes", prof)
+            raw = Path(tmp) / "raw.bin"
+            raw.write_bytes(b"\x00\x00\x00\x00")
+            r = cli("disasm", str(raw), "--load", "0x10000")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("00010000", r.stdout)
+            doc = Path(tmp) / "isa.md"
+            r = cli("isa-doc", "-o", str(doc))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(doc.read_text(encoding="utf-8").startswith("# GENESIS-ISA"))
+            r = cli("mkfs", "--help")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("usage:", r.stdout)
+            self.assertIn("mkfs", r.stdout)
+            r = cli("test", "--help")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for flag in ("--no-build", "--list", "--failfast"):
+                self.assertIn(flag, r.stdout)
+            r = cli("test", "--list", "--pattern", "test_cli.py")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("test_cli.TestCLI.test_version_and_isa_doc", r.stdout)
+            self.assertNotIn("Ran ", r.stdout + r.stderr)
+            missing = Path(tmp) / "missing.bin"
+            for command in ("disasm", "profile", "fsck"):
+                r = cli(command, str(missing))
+                self.assertEqual(r.returncode, 1, command)
+                self.assertNotIn("Traceback", r.stderr)
+            r = subprocess.run([sys.executable, "tools/bench.py", "--help"], cwd=ROOT,
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("--ir-opt", r.stdout)
+
+    def test_build_manifest_matches_artifacts(self):
+        manifest_path = ROOT / "build" / "manifest.json"
+        image_path = ROOT / "build" / "genesis.img"
+        if not manifest_path.is_file() or not image_path.is_file():
+            self.skipTest("build artifacts not present")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertIn(manifest["opt_level"], (0, 1, 2, 3))
+        data = image_path.read_bytes()
+        entry = manifest["artifacts"]["genesis.img"]
+        self.assertEqual(entry["bytes"], len(data))
+        self.assertEqual(entry["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(entry["files"], 12)
+        kernel = (ROOT / "build" / "kernel.gex").read_bytes()
+        kentry = manifest["artifacts"]["kernel.gex"]
+        self.assertEqual(kentry["bytes"], len(kernel))
+        self.assertGreater(kentry["code"], 0)
+        self.assertGreater(kentry["data"], 0)
+        for name, aentry in manifest["artifacts"].items():
+            if name.startswith("apps/"):
+                app_data = (ROOT / "build" / name).read_bytes()
+                self.assertEqual(aentry["bytes"], len(app_data))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,950 @@
+{
+  "project": "GENESIS",
+  "architecture_version": "0.1.0",
+  "isa_version": "1.0",
+  "last_updated_utc": "2026-12-20",
+  "language": "Genesis 0.1",
+  "working_branch": "freebuff/01eb983c48590307f5fbc2ee",
+  "last_working_version": {
+    "version": "0.1.0",
+    "date_utc": "2026-12-20",
+    "build_image": "build/genesis.img",
+    "build_image_bytes": 1310720,
+    "build_image_sha256": "422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e",
+    "bootloader_bytes": 435,
+    "kernel_gex_bytes": 123232,
+    "kernel_code_bytes": 74684,
+    "kernel_data_bytes": 48512,
+    "apps": 8,
+    "root_files": 12,
+    "fsck": "clean",
+    "test_summary": {
+      "total": 176,
+      "passed": 176,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "duration_seconds": 323.439,
+      "fast_mode": false,
+      "timestamp_utc": "2026-12-20T13:50:59.798259+00:00",
+      "report": "build/test_results.json"
+    },
+    "benchmark_report": "build/benchmarks.json",
+    "git_commit": "see git log -1; changes uncommitted, no push",
+    "fast_test_summary": {
+      "total": 176,
+      "passed": 174,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 2,
+      "duration_seconds": 163.132,
+      "fast_mode": true,
+      "timestamp_utc": "2026-12-20T13:55:52.616551+00:00",
+      "report": "build/test_results_fast.json"
+    },
+    "benchmark_report_timestamp_utc": "2026-12-18T15:55:02Z",
+    "ir_before_report": "build/ir_before.json",
+    "ir_after_report": "build/ir_after.json",
+    "work_items_report": "WORK_ITEMS_100.md",
+    "compiler_bench_report": "build/compiler_bench.json",
+    "compiler_bench_timestamp_utc": "2026-12-19T15:19:30Z",
+    "ir_o2_report": "build/ir_o2.json",
+    "ir_o3_report": "build/ir_o3.json",
+    "opt_level": 1,
+    "user_process_slots": 7,
+    "user_slot_bytes": 262144,
+    "syscall_count": 11,
+    "scheduler": "round-robin, quantum 2000 timer ticks",
+    "benchmark_note": "Full benchmark suite dated 2026-12-18 and compiler/O3 benchmarks dated 2026-12-19; NOT re-measured after user-mode/scheduler changes and review hardening of 2026-12-20; no scheduler/context-switch benchmarks.",
+    "user_mode_report": "ERRORS.md E-31..E-40; EXPERIMENTS.md E14"
+  },
+  "achieved_levels": {
+    "1_virtual_processor": "reached",
+    "2_assembler_system": "reached",
+    "3_programming_language": "reached_core",
+    "4_bootable_kernel": "reached",
+    "5_standalone_os": "partial (FS, shell, apps, persistence, user-mode base-and-bound slots, syscall ABI, process PCB and round-robin timer scheduler implemented/tested 2026-12-20; no MMU/paging, heap, threads, IPC, signals, file syscalls or permissions)",
+    "6_graphical_os": "demo (native framebuffer desktop and 3D demo; no interactive window manager)",
+    "7_development_platform": "not reached (host toolchain only; no in-GENESIS compile/run workflow)",
+    "8_self_hosting": "not reached (Stage 0/1 only, compiler in Python)",
+    "9_hardware_compatibility": "not reached (no Verilog/SystemVerilog/FPGA testbench)",
+    "10_reproducible_ecosystem": "partial (documented interfaces, deterministic tests, JSON reports; no CI, no bit-reproducible build guarantee, coverage gaps)"
+  },
+  "completed_tasks": [
+    "ISA spec/spec/isa.json with encoder, decoder, validator, Markdown generator (62 entries)",
+    "GENESIS-CPU/VM interpreter with 4 MiB RAM, MMIO console/timer/RNG/block/GFX, traps, CSRs, user/kernel bit, atomics, snapshots, deterministic mode",
+    "Assembler with labels, directives, macros, %include, pseudos, relocations",
+    "Disassembler for GENO1 objects, GEX1 executables and raw code",
+    "Linker with multi-object links and ABS32/HI16/LO16/BR16/CALL20 relocations",
+    "GENO1 object and GEX1 executable formats with validation and FNV-1a-32 checksum",
+    "Genesis language lexer, parser, AST, semantic analysis, type checking, mutability and bounds checks",
+    "AST optimizer (constant folding, constant branch elimination, algebraic identities) integrated at O1+",
+    "Code generator and compiler driver producing GENESIS assembly via own assembler/linker",
+    "3-address TAC IR with basic blocks/CFG and liveness (genesis/lang/ir.py); scalar locals, non-address-taken parameters and for variables promoted to virtual registers, arrays/address-taken vars stay in stack frame",
+    "Linear-scan register allocation on a0..a7,t0 with t1,t2 scratch (genesis/lang/regalloc.py): forced call spills, pressure spills, sp-relative spill slots, stats (RegAllocStats)",
+    "IR code generation (genesis/lang/ir_codegen.py): prolog/epilog, parameter/call parallel moves with cycle break, immediate peepholes, fallthrough, bounds-check elimination for constant indices, IRStats",
+    "Compiler integration: IR backend selected automatically at opt_level>=2; backend=\"auto\"|\"stack\"|\"ir\" for differential tests/benchmarks; CompileResult.backend/ir_stats/regalloc_stats",
+    "Stack backend fix: uninitialized scalar let emits movi a0,0 instead of unsupported NoneType expression",
+    "IR differential tests (tests/test_lang.py::TestIRBackend, 9 tests on 18.12.2026) plus O3 optimizer tests on 19.12.2026: unit tests (folding, identities x-x/x/1/x%1/x|x, branches, copy/const propagation, DCE preserving side effects/traps), 9 fixed + 24 generated programs (same seeds for O1/O2/O3), apps fib/sort O2 vs O3 (code_size O3 <= O2), O3 snapshot/resume, regalloc call-clobber loop regression",
+    "176 automated tests (ISA 18, CPU 46, toolchain 20, language 40, FS 20, debugger 4, boot 17, CLI 9, runner 2), all passed (full run 323.439 s incl. auto-rebuild; fast run 174 passed/2 skipped in 163.132 s, 20.12.2026)",
+    "IR before/after benchmarks (build/ir_before.json, build/ir_after.json): fib 39871->15123 dynamic instructions (-62.1%), sort -75.6%, desktop -87.6%, shapes -88.4%; sizes -57.0% to -60.0%",
+    "Guest standard library std.gen (extended 19.12.2026 with lcm, sign_int, pow_int, is_digit, is_space, str_find, str_contains, str_ends, str_index_of_char, str_count_char, print_ln_hex, print_ln_bool) and graphics library gfx.gen (subset)",
+    "Stage-1 bootloader boot.asm (435 B) with GEX header/limit/FNV validation and error messages",
+    "Unikernel kernel.gen with banner, GFS mount, fsck and recovery shell",
+    "GFS1 filesystem in guest (fs.gen) and host tooling (tools/mkfs.py) with fsck; host fsck additionally detects overlapping block extents, duplicate directory names, entry/inode kind mismatch and invalid inode references (19.12.2026)",
+    "Native shell (19.12.2026: 22 commands incl. touch, cp, mv, multi-file cat), script execution, edit, history, app loader",
+    "Eight native applications: hello, calc, fib, guess, sort, monitor, desktop, shapes",
+    "Framebuffer GUI library, desktop demo and 3D wireframe demo rendered by guest code",
+    "Debugger (breakpoints, watchpoints, step, history, backtrace) and opcode profiler",
+    "CLI with build, boot, run, compile (--backend auto|stack|ir; opt/summary with backend/opt/ir_opt counters at O3), asm, link, disasm, info (GEX1/GENO1/GFS1/disk images with fsck hint; errors on stderr + exit 1), debug, profile, isa-doc, fsck, mkfs, test (--list, --no-build, --failfast); review fixes: missing/unreadable files, format/fsck errors and output write errors return stderr + exit 1 without traceback; truncated GFS superblock handled by info",
+    "Test runner with JSON output (summarize_records), auto-rebuild, --fast (env set before discovery), --list, --no-build, --failfast and tests/test_runner.py; review fixes: addSubTest/stopTest propagate failures, unexpected successes counted as failed, expected_failures reported",
+    "Benchmark suite with JSON output (--ir-only, --ir-backend, --ir-opt {2,3}, compile_ms, IR opt stats); O3-vs-O2 benchmark measured 19.12.2026 (build/ir_o2.json, build/ir_o3.json, build/compiler_bench.json)",
+    "Guest fs_delete counts live directory entries and frees all directory blocks; boot test covers deleted entries and multi-block directories",
+    "All 30 required project documents, user guide, developer guide and machine-readable project state",
+    "Screenshots build/desktop.png and build/shapes.png from guest framebuffer",
+    "Git repository with .gitignore and meaningful commits (no push)",
+    "O3 IR optimizer (genesis/lang/ir_opt.py, opt_level>=3 only, O2 unchanged with ir_opt_stats None): unary/binary constant folding (div/mod by 0 or unknown divisor excluded), 0/1 and same-operand identities, Branch/BranchCmp folding, local copy/constant propagation, self-copy removal, liveness-based DCE preserving calls/stores/bounds checks/traps/exits, unreachable block removal, jump threading; IROptStats and CompileResult.ir_opt_stats; review fixes: shared 32-bit folding in genesis/lang/constfold.py, unused _store_location removed, x-x/x/1/x%1 identities added and x|x documented as x, all 24 generated seeds used for O3 differential test",
+    "Compound assignment operators &= |= ^= <<= >>= across lexer, parser, sema (int targets only), stack codegen and IR builder; tests for variables and array elements in Stack/IR",
+    "100-item work package tracked and completed in WORK_ITEMS_100.md (compiler O3, language/stdlib, fsck checks, CLI/tools, CPU/shell/integration tests, docs/verification)",
+    "Stack/IR fixes and tests: wfi/fence/fence.i no-op test, user-mode ecall trap-cause test, test_runner helper tests, CLI manifest consistency test",
+    "Review fix (19.12.2026): gen/fork regalloc call-crossing bug fixed with instruction-level backward liveness (_live_across_calls); custom IR loop/call regression expects exit 103",
+    "Review fix (19.12.2026): host fsck skips directory scan when extent is invalid (no hang on corrupt size 0xFFFFFFFF); OSError handled in mkfs main",
+    "Review fix (19.12.2026): gen/fork test runner accounting for failed subtests and unexpected successes; mkfs/CLI error paths clean; language/docs/bench docs synced with measured O3 vs O2 results",
+    "User-mode enforcement (2026-12-20): base-and-bound window 0x00300000..0x0033FFFF (256 KiB) mapping 7 physical slots at 0x00100000; MMIO/kernel RAM blocked, framebuffer 0x20000000 shared writable; privileged halt/exit/iret/wfi and CSR rules; new CSRs UBASE/USIZE/TIMECMP/KSP/CTXPTR; 16-word context hardware, trap stack, reservation invalidation (CPU tests + docs)",
+    "Syscall ABI and process management (2026-12-20): a7=number, a0..a3 args, a0 result; 11 calls 0..10 (YIELD, EXIT, PUTC, GETC, TICKS, RANDOM, GETPID, GFX_FLUSH, GFX_INFO, WRITE(fd,ptr,words), TIMER_HI); errors -1 unknown, -2 pointer, -3 fd; os/proc.gen with 8 PCBs (PID 0 shell, 1..7 user), GEX validation in staging 0x80000, payload copy into slot, USER_IMAGE_MAX 0x2F000, trampoline 0x330000, user stack 0x33FFF0; user fault recovery (exit 128+cause), kernel fault panic exit(1)",
+    "Round-robin scheduler (2026-12-20): EXC_TIMER=12, quantum 2000 timer ticks, TIMECMP=ticks()+quantum on CPU timer clock, preemptive user processes, cooperative shell SYS_YIELD with IE off, counters for context switches/timer IRQs/yields/faults",
+    "Shell/stdlib user-mode integration (2026-12-20): 22 shell commands incl. spawn, wait [pid], ps; extended sysinfo; mode-aware std/gfx/monitor wrappers; new language builtins syscall, csrr, csrw, trap_return, fnptr across stack/O2/O3",
+    "Review hardening 2026-12-20: proc_zero_slot zeroes full 256 KiB slot before every reuse (proc_slot_used; first use covered by zeroed RAM); SCRATCH cleared on every process switch and in proc_init; TIMECMP=ticks()+sched_quantum on same clock as CPU timer check; trap handler classifies kernel/user faults by saved previous mode (STATUS bit 2) and panics with EPC; sysinfo reports faults; monitor stack line mode-dependent; RANDOM write docs corrected; dead helpers removed",
+    "Tests 2026-12-20: 176/176 full in 323.439 s, 174 passed/2 skipped fast in 163.132 s; CPU 46, Lang 40, Boot 17 with new tests for context/window/privilege/timer incl. non-deterministic timer clock, system builtins, isolation/fault-recovery/syscall ABI, round-robin ABAB preemption, yield/wait PID, 7-slot limit, slot reuse zeroing + SCRATCH=0",
+    "Docs/state sync 2026-12-20: user-mode/syscall/scheduler/review hardening/176 tests in ARCHITECTURE, KERNEL_DESIGN, CPU/ISA/ABI/MEMORY/SECURITY, README, USER_GUIDE, LANGUAGE_SPECIFICATION, DEVELOPER_GUIDE, LIMITATIONS, ROADMAP, NEXT_STEPS, TECHNICAL_DEBT, TEST_RESULTS, CHANGELOG, ERRORS E-31..E-40, EXPERIMENTS E14, HYPOTHESES H17, RESEARCH, DECISIONS D18-D21, FINAL_REPORT, BENCHMARKS note, PROJECT_STATE/project_state.json"
+  ],
+  "open_tasks": [
+    "Extend process/syscall layer: GFS file syscalls (open/read/write), brk, threads, IPC, signals, priorities/MLFQ/fairness, time limits, scheduler benchmarks; kernel shell stays cooperative (IE off)",
+    "Implement MMU/paging, process address spaces, copy-on-write, heap allocator (free-list/buddy/slab), stack guards, W^X (slot reuse zeroing and SCRATCH clearing done 2026-12-20)",
+    "GFS2: journaling or COW, extents, power-loss simulation, fsck repair, timestamps, permissions",
+    "Language/stdlib: structs, enums, byte strings, dynamic arrays, test framework in Genesis, API examples/tests",
+    "Compiler expansion: CSE, LICM, inlining, global propagation, interval splitting/coalescing, SSA option, bounds-check elimination for dynamic loop indices, larger O3 gains (local O3 passes, O3 differential/snapshot tests and O3-vs-O2 benchmark done 19.12.2026)",
+    "Interactive GUI: event queue, mouse/keyboard, window manager, toolkit, desktop apps",
+    "Isolated virtual network: switch, NIC, packet format, sockets, echo/chat/file transfer/HTTP tests",
+    "Package manager: package format, local repos, transactional install/remove/update, dependency/conflict handling, integrity",
+    "Native database: persistent key-value store, B-tree/hash index, small query language, WAL, benchmarks",
+    "Tooling: formatter, linter, doc generator, project templates, dependency resolver, build/test system inside GENESIS, IDE prototype",
+    "Self-hosting Stage 2-5: compiler written in Genesis, reproducible bootstrap evidence",
+    "Expand tests to 300+ (30 days), 600+ (90 days), 1000+ (365 days): property tests, coverage fuzzing, broader generated differential programs, power-loss, scheduler/network/DB benchmarks",
+    "Hardware: Verilog/SystemVerilog CPU model, testbench, co-simulation with software VM, FPGA implementation plan; second ISA port test",
+    "Formal methods: invariants/property tests, model checking/SMT where feasible; distinguish proven/tested/assumed",
+    "Performance: interpreter dispatch optimization/decode cache, optional JIT/block translation, multicore simulation, FPU/SIMD experiments, native comparison baseline",
+    "Packaging: reproducible builds/CI, project archive, installer, fresh environment verification"
+  ],
+  "priorities": [
+    {
+      "rank": 1,
+      "id": "TD-01/TD-02 (remaining)",
+      "task": "Process/syscall enhancements, file syscalls/brk, threads, IPC, signals, priorities/MLFQ/fairness, time limits, scheduler benchmarks",
+      "reason": "user-mode enforcement, syscall ABI, PCB table, fault recovery, round-robin timer scheduler and isolation review hardening (slot/SCRATCH zeroing, timer clock, fault mode) done 2026-12-20 (176 tests); remaining process features/fairness block full milestone 5"
+    },
+    {
+      "rank": 2,
+      "id": "TD-04/TD-16",
+      "task": "Paging/MMU, heap, stack protection, W^X",
+      "reason": "isolation remains bounded by base-and-bound slots (reused slots are zeroed); dynamic data missing"
+    },
+    {
+      "rank": 3,
+      "id": "TD-07",
+      "task": "GFS hardening",
+      "reason": "filesystem robustness"
+    },
+    {
+      "rank": 4,
+      "id": "TD-03/TD-06 (remaining)",
+      "task": "CSE/LICM/inlining, global propagation, splitting/coalescing, bounds-check elimination for dynamic indices, larger O3 gains",
+      "reason": "IR + linear-scan regalloc done 18.12.2026; local O3 IR optimizer, differential tests and O3-vs-O2 benchmark done 19.12.2026 (historical, not re-measured after user-mode changes)"
+    },
+    {
+      "rank": 5,
+      "id": "TD-10..TD-13",
+      "task": "Network, package manager, DB, GUI/tooling breadth",
+      "reason": "ecosystem completeness"
+    }
+  ],
+  "dependencies": {
+    "runtime": "Python >= 3.10, standard library only",
+    "external_python_packages": [],
+    "host_tools": [
+      "python3",
+      "git"
+    ],
+    "external_services": [],
+    "cloud_resources": [],
+    "host_os_tested": "Linux (cloud sandbox)",
+    "guest_dependencies": "none beyond own GENESIS-ISA and own guest software"
+  },
+  "failed_tests": [],
+  "known_issues": [
+    "Process layer partial: user-mode slots, PCB table, syscall ABI, fault recovery and round-robin scheduler exist (2026-12-20), including slot reuse zeroing and SCRATCH clearing on every switch; no threads, IPC, signals, priorities/MLFQ/fairness, time limits, file syscalls (open/read/write on GFS) or brk; kernel shell runs with IE off and yields cooperatively; no scheduler/context-switch benchmarks",
+    "No MMU/paging/COW/NX/W^X/stack guard; isolation uses fixed 7x256 KiB base-and-bound slots; MMIO/kernel RAM blocked, framebuffer shared; reused slots are fully zeroed and SCRATCH is cleared on every switch; user faults terminate only the process, kernel faults (including in trap handler) panic with exit(1)",
+    "No heap allocator, no GC, no ownership; language lacks structs/enums/generics/byte strings/dynamic arrays",
+    "IR backend only from O2 (O0/O1 use stack backend); O2 has no IR opt passes and stays the benchmark baseline (ir_opt_stats None), O3 runs local conservative IR passes (folding, identities incl. x-x/x/1/x%1/x|x, local copy/const propagation, DCE, jump threading); no CSE/LICM/inlining/SSA/global propagation, no coalescing/interval splitting, TAC not SSA; all allocatable registers caller-saved -> spill-everywhere across calls (call liveness is instruction-accurate); bounds-check elimination only for constant indices; O3 benchmark 19.12.2026 on four apps: size -0.53..-1.05%, retired instructions -0.24..-1.44% vs O2, outputs/exit/frames identical",
+    "GFS1 has no journaling/COW/transactions/permissions/timestamps/repair; contiguous allocation; root directory limited to 16 entries in the boot image",
+    "Guest fs_delete and fs_mkdir operate on root level only",
+    "GUI is demo-only (static desktop frame, 6-frame wireframe cube); no window manager, mouse, events, widgets, 3D filled rendering",
+    "GUI demo-only and slow in the O1 stack-built boot image (about 0.04 fps desktop, 0.13 fps shapes on test host; fresh 19.12.2026 IR apps faster at O2 2.42 s/4.94 s and O3 2.29 s/4.66 s for desktop/shapes but not in image); software rendering in Python interpreter",
+    "No network stack, package manager, IDE, database, hardware HDL/FPGA testbench, self-hosting compiler",
+    "FNV-1a-32 and inode sums are non-cryptographic integrity checks only; no authentication/encryption",
+    "No stack guard/canary/NX/W^X; no null-page trap",
+    "Shell (22 commands, incl. spawn, wait [pid], ps, touch/cp/mv and multi-file cat) lacks pipes, redirection, environment variables, autocompletion, background jobs, standalone system binaries; genesis mkfs --help shows the outer argparse help",
+    "Test count 176 < 1000 target; no coverage, no true property-based testing, no power-loss simulation; differential tests use 9 fixed + 24 generated programs (one generator) for O2 and the same 24 seeds for O3; 20.12.2026 added user-mode/window/context/timer incl. non-deterministic timer clock, system-builtin, isolation/fault/syscall-ABI, round-robin preemption, yield/wait PID, 7-slot limit and slot-reuse/SCRATCH zeroing tests; GUI not pixel-compared Stack vs IR; no end-to-end CLI test that runs the fast suite recursively",
+    "Build not verified in a fresh environment/CI; bit-reproducible builds not guaranteed",
+    "Formatter/linter/doc generator (except isa-doc)/package templates absent",
+    "Sources in SOURCES.md were not automatically fetched/verified in this session",
+    "O3 optimizer passes are local/conservative and measured on four apps only (size -0.53..-1.05%, retired instructions -0.24..-1.44% vs O2); full benchmark suite remains dated 18.12.2026 and compiler/O3 reports 19.12.2026; none re-measured after user-mode/scheduler changes and review hardening of 20.12.2026; no scheduler/context-switch benchmarks; test wall time rose to 323.439 s full / 163.132 s fast (host load + user-mode/timer checks + slot scan + more tests)"
+  ],
+  "current_experiments": [],
+  "historical_results": {
+    "tests": {
+      "initial_cpu_isa": "57/57 passed (python3 -m unittest tests.test_isa tests.test_cpu)",
+      "first_full_suite": "137/137 passed in 112.3 s (after test runner auto rebuild)",
+      "before_ir_full_suite": "139/139 passed in 141.8 s including GUI/3D (pre-IR milestone; build/test_results.json at that time)",
+      "before_ir_fast_suite": "137 passed, 2 skipped in 40.2 s (pre-IR milestone)",
+      "final_full_suite": "165/165 passed in 129.677 s incl. auto-rebuild and GUI/3D (build/test_results.json, 2026-12-19T15:23:07.807759+00:00)",
+      "final_fast_suite": "163 passed, 2 skipped in 52.227 s (build/test_results_fast.json, 2026-12-19T15:24:11.583484+00:00)",
+      "per_module": {
+        "test_isa": 18,
+        "test_cpu": 41,
+        "test_toolchain": 20,
+        "test_lang": 39,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 12,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "ir_backend_tests": "TestIRBackend: 9 tests on 18.12 + 7 new O3/language tests on 19.12 (total test_lang 39: unit optimizer folding/identities/branches, DCE side-effect preservation, O3 differential 9 fixed + same 24 generated programs as O2, O3 apps fib/sort, O3 snapshot/resume, regalloc call-clobber loop regression, compound ops, extended stdlib)",
+      "previous_148_full_suite": "148/148 passed in 110.1 s including GUI/3D (build/test_results.json)",
+      "previous_148_fast_suite": "146 passed, 2 skipped in 37.9 s (build/test_results_fast.json)",
+      "previous_per_module_148": {
+        "test_isa": 18,
+        "test_cpu": 39,
+        "test_toolchain": 20,
+        "test_lang": 32,
+        "test_fs": 19,
+        "test_debug": 4,
+        "test_boot": 11,
+        "test_cli": 5
+      },
+      "full_suite_note": "Current full 176-test run on 2026-12-20 included automatic rebuild; image SHA256 422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e (kernel 123232 B = 74684 code + 48512 data). Fast run: 174 passed/2 skipped in 163.132 s. Benchmarks not re-measured after user-mode changes and review hardening.",
+      "review_fixes": "Review 19.12.2026: instruction-level call-crossing liveness in regalloc (custom IR regression exit 103); test runner records failed subtests and counts unexpected successes as failed; fsck bounds directory scan on invalid extent; CLI error paths without tracebacks incl. truncated GFS superblock info; shared constfold.py used by sema/IR optimizer/IR codegen; unused _store_location removed; O3 identities x-x/x/1/x%1 implemented and x|x documented; O3 differential uses all 24 generated seeds; bench --ir-opt {2,3}",
+      "previous_165_full_suite": "165/165 passed in 129.677 s incl. auto-rebuild and GUI/3D (build/test_results.json, 2026-12-19T15:23:07.807759+00:00)",
+      "previous_165_fast_suite": "163 passed, 2 skipped in 52.227 s (build/test_results_fast.json, 2026-12-19T15:24:11.583484+00:00)",
+      "previous_165_per_module": {
+        "test_isa": 18,
+        "test_cpu": 41,
+        "test_toolchain": 20,
+        "test_lang": 39,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 12,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "previous_174_full_suite": "174/174 passed in 266.729 s incl. auto-rebuild and GUI/3D (build/test_results.json, 2026-12-20T11:42:34.454280+00:00)",
+      "previous_174_fast_suite": "172 passed, 2 skipped in 125.240 s (build/test_results_fast.json, 2026-12-20T11:45:02.621439+00:00)",
+      "previous_174_per_module": {
+        "test_isa": 18,
+        "test_cpu": 45,
+        "test_toolchain": 20,
+        "test_lang": 40,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 16,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "previous_174_added_tests": "CPU: TestUserModeContextAndTimer (context/KSP, window/boundaries/User-FB, CSR/instruction privileges, timer IRQ); Lang: system builtins across backends; Boot: isolation/fault-recovery/syscall ABI, round-robin timer preemption ABAB with separate globals/PCB/sysinfo, yield/wait PID/reap, 7-slot limit",
+      "current_176_full_suite": "176/176 passed in 323.439 s incl. auto-rebuild and GUI/3D (build/test_results.json, 2026-12-20T13:50:59.798259+00:00)",
+      "current_176_fast_suite": "174 passed, 2 skipped in 163.132 s (build/test_results_fast.json, 2026-12-20T13:55:52.616551+00:00)",
+      "current_176_per_module": {
+        "test_isa": 18,
+        "test_cpu": 46,
+        "test_toolchain": 20,
+        "test_lang": 40,
+        "test_fs": 20,
+        "test_debug": 4,
+        "test_boot": 17,
+        "test_cli": 9,
+        "test_runner": 2
+      },
+      "current_176_added_tests": "Boot: slot reuse zeroes all previous bytes and SCRATCH=0 (test_slot_reuse_zeroes_previous_process_memory; failed before fix with slot residual 324478056 and scratch 1437209140); CPU: timer compare uses non-deterministic timer clock (test_timer_compare_uses_timer_clock_in_non_deterministic_mode); context test additionally checks saved previous-mode bits"
+    },
+    "benchmarks": {
+      "cpu_interpretation_best_m_instr_per_s": 0.514258943995369,
+      "cpu_median_wall_s": 0.8818825170001219,
+      "cycles_per_instruction": 1.0,
+      "boot_to_shell_exit_cycles": 795903,
+      "boot_to_shell_exit_wall_s": 1.3827284679991863,
+      "boot_and_run_fib_cycles": 1688909,
+      "boot_and_run_fib_wall_s": 2.966652062999856,
+      "profile_fib_steps": 39871,
+      "profile_fib_wall_s": 0.19467757799975516,
+      "profile_fib_opcodes_top": {
+        "addi": 12451,
+        "lw": 9153,
+        "sw": 7361,
+        "movi": 2344,
+        "jal": 1714
+      },
+      "profile_fib_categories": {
+        "memory": 16514,
+        "arithmetic": 13942,
+        "transfer": 3142,
+        "jump": 2033,
+        "branch": 1986,
+        "bitwise": 1166,
+        "compare": 1087,
+        "control": 1
+      },
+      "desktop_frames": 1,
+      "desktop_cycles": 13733192,
+      "desktop_wall_s": 24.574627764999605,
+      "shapes_frames": 6,
+      "shapes_cycles": 25842200,
+      "shapes_wall_s": 47.49330587899931,
+      "gfs_host_write_mib_s": 484.42102073333524,
+      "gfs_host_read_mib_s": 5582.8493380430455,
+      "gfs_host_fsck_ms": 0.1139799987868173,
+      "compiler_opt_sizes_bytes": {
+        "fib": [
+          10788,
+          10788,
+          4388,
+          4388
+        ],
+        "sort": [
+          11372,
+          11372,
+          4892,
+          4892
+        ],
+        "desktop": [
+          27860,
+          27860,
+          11140,
+          11140
+        ],
+        "shapes": [
+          23344,
+          23328,
+          9776,
+          9776
+        ]
+      },
+      "compiler_folded_O1": {
+        "fib": 37,
+        "sort": 40,
+        "desktop": 59,
+        "shapes": 43
+      },
+      "note": "Full benchmark suite re-measured fresh on 2026-12-18 (build/benchmarks.json) with then-current image SHA 9b39e509...; that full-suite report remains dated 2026-12-18 and was not re-run after the 2026-12-19 stdlib/shell growth (current image SHA 0a842023...). GFS numbers are host in-memory GFSImage, not guest block I/O; GUI numbers use O1 stack-built boot image; IR before/after from build/ir_before.json and build/ir_after.json (O2, deterministic VM). Fresh 19.12.2026: compiler O0-O3 in build/compiler_bench.json; O3 vs O2 in build/ir_o2.json and build/ir_o3.json (size -0.53..-1.05%, retired instructions -0.24..-1.44%, exit/frames/output identical, spills unchanged); full benchmark suite not re-run; no network/scheduler/DB/context-switch benchmarks exist.",
+      "compiler_backends": {
+        "fib": [
+          "stack",
+          "stack",
+          "ir",
+          "ir"
+        ],
+        "sort": [
+          "stack",
+          "stack",
+          "ir",
+          "ir"
+        ],
+        "desktop": [
+          "stack",
+          "stack",
+          "ir",
+          "ir"
+        ],
+        "shapes": [
+          "stack",
+          "stack",
+          "ir",
+          "ir"
+        ]
+      },
+      "compiler_ir_stats": {
+        "fib": {
+          "ir_blocks": 196,
+          "cfg_edges": 201,
+          "spilled": 16,
+          "forced_spills": 16,
+          "pressure_spills": 0
+        },
+        "sort": {
+          "ir_blocks": 190,
+          "cfg_edges": 197,
+          "spilled": 24,
+          "forced_spills": 24,
+          "pressure_spills": 0
+        },
+        "desktop": {
+          "ir_blocks": 339,
+          "cfg_edges": 368,
+          "spilled": 64,
+          "forced_spills": 61,
+          "pressure_spills": 3
+        },
+        "shapes": {
+          "ir_blocks": 326,
+          "cfg_edges": 354,
+          "spilled": 54,
+          "forced_spills": 50,
+          "pressure_spills": 4
+        }
+      },
+      "ir_execution_opt2_stack_before": {
+        "fib": {
+          "opt": 2,
+          "code_size": 10496,
+          "data_size": 260,
+          "total_size": 10788,
+          "retired": 39871,
+          "cycles": 39871,
+          "wall_s": 0.086,
+          "exit": 25,
+          "stop": "exit",
+          "fault": null,
+          "frames": 0,
+          "out_len": 157,
+          "out_sha256": "30c85d3fd0dc2bce71b708377222eedcded13dd39b1eba6ae760163a2a98a6c7",
+          "backend": "stack"
+        },
+        "sort": {
+          "opt": 2,
+          "code_size": 10784,
+          "data_size": 556,
+          "total_size": 11372,
+          "retired": 178926,
+          "cycles": 178926,
+          "wall_s": 0.356,
+          "exit": 0,
+          "stop": "exit",
+          "fault": null,
+          "frames": 0,
+          "out_len": 171,
+          "out_sha256": "317e9e914fd89d5a39c5e1f5e050e51bf4b6d6266eef35bdfbba453b0ea7e769",
+          "backend": "stack"
+        },
+        "desktop": {
+          "opt": 2,
+          "code_size": 25288,
+          "data_size": 2532,
+          "total_size": 27860,
+          "retired": 10761348,
+          "cycles": 10761348,
+          "wall_s": 21.723,
+          "exit": 0,
+          "stop": "exit",
+          "fault": null,
+          "frames": 1,
+          "out_len": 0,
+          "out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "backend": "stack"
+        },
+        "shapes": {
+          "opt": 2,
+          "code_size": 21044,
+          "data_size": 2240,
+          "total_size": 23328,
+          "retired": 23220657,
+          "cycles": 23220657,
+          "wall_s": 45.262,
+          "exit": 0,
+          "stop": "exit",
+          "fault": null,
+          "frames": 6,
+          "out_len": 0,
+          "out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "backend": "stack"
+        }
+      },
+      "ir_execution_opt2_ir_after": {
+        "fib": {
+          "opt": 2,
+          "backend": "ir",
+          "code_size": 4088,
+          "data_size": 260,
+          "total_size": 4388,
+          "retired": 15123,
+          "cycles": 15123,
+          "wall_s": 0.033539638001457206,
+          "exit": 25,
+          "stop": "exit",
+          "fault": null,
+          "frames": 0,
+          "out_len": 157,
+          "out_sha256": "30c85d3fd0dc2bce71b708377222eedcded13dd39b1eba6ae760163a2a98a6c7",
+          "spilled": 16,
+          "forced_spills": 16,
+          "pressure_spills": 0,
+          "vs_stack_before": {
+            "total_size_pct": -59.3,
+            "retired_pct": -62.1
+          }
+        },
+        "sort": {
+          "opt": 2,
+          "backend": "ir",
+          "code_size": 4296,
+          "data_size": 556,
+          "total_size": 4892,
+          "retired": 43699,
+          "cycles": 43699,
+          "wall_s": 0.09696506500040414,
+          "exit": 0,
+          "stop": "exit",
+          "fault": null,
+          "frames": 0,
+          "out_len": 170,
+          "out_sha256": "cddf0d4f778ab8eff6c118efb73379faa360694bd5e992aa2bce0b4d2a44f7df",
+          "spilled": 24,
+          "forced_spills": 24,
+          "pressure_spills": 0,
+          "vs_stack_before": {
+            "total_size_pct": -57.0,
+            "retired_pct": -75.6
+          }
+        },
+        "desktop": {
+          "opt": 2,
+          "backend": "ir",
+          "code_size": 8568,
+          "data_size": 2532,
+          "total_size": 11140,
+          "retired": 1336783,
+          "cycles": 1336783,
+          "wall_s": 2.6862189799994667,
+          "exit": 0,
+          "stop": "exit",
+          "fault": null,
+          "frames": 1,
+          "out_len": 0,
+          "out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "spilled": 64,
+          "forced_spills": 61,
+          "pressure_spills": 3,
+          "vs_stack_before": {
+            "total_size_pct": -60.0,
+            "retired_pct": -87.6
+          }
+        },
+        "shapes": {
+          "opt": 2,
+          "backend": "ir",
+          "code_size": 7500,
+          "data_size": 2240,
+          "total_size": 9776,
+          "retired": 2682956,
+          "cycles": 2682956,
+          "wall_s": 5.0159341910002695,
+          "exit": 0,
+          "stop": "exit",
+          "fault": null,
+          "frames": 6,
+          "out_len": 0,
+          "out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "spilled": 54,
+          "forced_spills": 50,
+          "pressure_spills": 4,
+          "vs_stack_before": {
+            "total_size_pct": -58.1,
+            "retired_pct": -88.4
+          }
+        }
+      },
+      "compiler_bench_2026_12_19": {
+        "timestamp_utc": "2026-12-19T15:19:30Z",
+        "report": "build/compiler_bench.json",
+        "apps": {
+          "fib": {
+            "opt_sizes_bytes": [
+              13908,
+              13908,
+              5572,
+              5540
+            ],
+            "compile_ms": [
+              78.1,
+              77.5,
+              62.0,
+              53.2
+            ],
+            "folded_O1": 41,
+            "ir_stats_O2": {
+              "ir_functions": 47,
+              "ir_blocks": 272,
+              "cfg_edges": 280,
+              "spilled": 21,
+              "forced_spills": 21,
+              "pressure_spills": 0
+            },
+            "ir_opt_O3": {
+              "folded": 0,
+              "identities": 2,
+              "propagated": 14,
+              "dead_removed": 1,
+              "blocks_removed": 49,
+              "jumps_threaded": 52,
+              "rounds": 70
+            }
+          },
+          "sort": {
+            "opt_sizes_bytes": [
+              14492,
+              14492,
+              6028,
+              5996
+            ],
+            "compile_ms": [
+              90.3,
+              90.9,
+              58.5,
+              61.9
+            ],
+            "folded_O1": 44,
+            "ir_stats_O2": {
+              "ir_functions": 45,
+              "ir_blocks": 266,
+              "cfg_edges": 276,
+              "spilled": 27,
+              "forced_spills": 27,
+              "pressure_spills": 0
+            },
+            "ir_opt_O3": {
+              "folded": 0,
+              "identities": 2,
+              "propagated": 14,
+              "dead_removed": 1,
+              "blocks_removed": 48,
+              "jumps_threaded": 52,
+              "rounds": 67
+            }
+          },
+          "desktop": {
+            "opt_sizes_bytes": [
+              30980,
+              30980,
+              12164,
+              12036
+            ],
+            "compile_ms": [
+              194.9,
+              198.6,
+              121.2,
+              101.6
+            ],
+            "folded_O1": 63,
+            "ir_stats_O2": {
+              "ir_functions": 58,
+              "ir_blocks": 415,
+              "cfg_edges": 447,
+              "spilled": 65,
+              "forced_spills": 62,
+              "pressure_spills": 3
+            },
+            "ir_opt_O3": {
+              "folded": 0,
+              "identities": 6,
+              "propagated": 17,
+              "dead_removed": 1,
+              "blocks_removed": 87,
+              "jumps_threaded": 97,
+              "rounds": 86
+            }
+          },
+          "shapes": {
+            "opt_sizes_bytes": [
+              26464,
+              26432,
+              10944,
+              10848
+            ],
+            "compile_ms": [
+              161.8,
+              243.9,
+              187.2,
+              174.5
+            ],
+            "folded_O1": 47,
+            "ir_stats_O2": {
+              "ir_functions": 55,
+              "ir_blocks": 402,
+              "cfg_edges": 433,
+              "spilled": 58,
+              "forced_spills": 54,
+              "pressure_spills": 4
+            },
+            "ir_opt_O3": {
+              "folded": 0,
+              "identities": 6,
+              "propagated": 17,
+              "dead_removed": 1,
+              "blocks_removed": 79,
+              "jumps_threaded": 89,
+              "rounds": 83
+            }
+          }
+        }
+      },
+      "ir_o2_o3_2026_12_19": {
+        "timestamp_o2": "2026-12-19T15:19:21Z",
+        "timestamp_o3": "2026-12-19T15:19:29Z",
+        "reports": [
+          "build/ir_o2.json",
+          "build/ir_o3.json"
+        ],
+        "apps": {
+          "fib": {
+            "size_o2": 5572,
+            "size_o3": 5540,
+            "size_delta_pct": -0.57,
+            "retired_o2": 15006,
+            "retired_o3": 14790,
+            "retired_delta_pct": -1.44,
+            "wall_s_o2": 0.022,
+            "wall_s_o3": 0.025,
+            "exit": 25,
+            "frames": 0,
+            "out_len": 157,
+            "out_sha256": "30c85d3fd0dc2bce71b708377222eedcded13dd39b1eba6ae760163a2a98a6c7",
+            "output_identical": true,
+            "spills_o2": [
+              21,
+              21,
+              0
+            ],
+            "spills_o3": [
+              21,
+              21,
+              0
+            ],
+            "ir_opt": {
+              "folded": 0,
+              "identities": 2,
+              "propagated": 14,
+              "dead_removed": 1,
+              "blocks_removed": 49,
+              "jumps_threaded": 52,
+              "rounds": 70
+            }
+          },
+          "sort": {
+            "size_o2": 6028,
+            "size_o3": 5996,
+            "size_delta_pct": -0.53,
+            "retired_o2": 42550,
+            "retired_o3": 42447,
+            "retired_delta_pct": -0.24,
+            "wall_s_o2": 0.067,
+            "wall_s_o3": 0.065,
+            "exit": 0,
+            "frames": 0,
+            "out_len": 170,
+            "out_sha256": "cddf0d4f778ab8eff6c118efb73379faa360694bd5e992aa2bce0b4d2a44f7df",
+            "output_identical": true,
+            "spills_o2": [
+              27,
+              27,
+              0
+            ],
+            "spills_o3": [
+              27,
+              27,
+              0
+            ],
+            "ir_opt": {
+              "folded": 0,
+              "identities": 2,
+              "propagated": 14,
+              "dead_removed": 1,
+              "blocks_removed": 48,
+              "jumps_threaded": 52,
+              "rounds": 67
+            }
+          },
+          "desktop": {
+            "size_o2": 12164,
+            "size_o3": 12036,
+            "size_delta_pct": -1.05,
+            "retired_o2": 1336016,
+            "retired_o3": 1332604,
+            "retired_delta_pct": -0.26,
+            "wall_s_o2": 2.417,
+            "wall_s_o3": 2.291,
+            "exit": 0,
+            "frames": 1,
+            "out_len": 0,
+            "out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "output_identical": true,
+            "spills_o2": [
+              65,
+              62,
+              3
+            ],
+            "spills_o3": [
+              65,
+              62,
+              3
+            ],
+            "ir_opt": {
+              "folded": 0,
+              "identities": 6,
+              "propagated": 17,
+              "dead_removed": 1,
+              "blocks_removed": 87,
+              "jumps_threaded": 97,
+              "rounds": 86
+            }
+          },
+          "shapes": {
+            "size_o2": 10944,
+            "size_o3": 10848,
+            "size_delta_pct": -0.88,
+            "retired_o2": 2682424,
+            "retired_o3": 2654972,
+            "retired_delta_pct": -1.02,
+            "wall_s_o2": 4.943,
+            "wall_s_o3": 4.662,
+            "exit": 0,
+            "frames": 6,
+            "out_len": 0,
+            "out_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "output_identical": true,
+            "spills_o2": [
+              58,
+              54,
+              4
+            ],
+            "spills_o3": [
+              58,
+              54,
+              4
+            ],
+            "ir_opt": {
+              "folded": 0,
+              "identities": 6,
+              "propagated": 17,
+              "dead_removed": 1,
+              "blocks_removed": 79,
+              "jumps_threaded": 89,
+              "rounds": 83
+            }
+          }
+        }
+      }
+    },
+    "experiments": {
+      "E1_isa_roundtrip": "18/18 tests; validate_spec empty",
+      "E2_branch_range": "BR16 ±128 KiB; CALL20 ±2 MiB; 140000-byte branch correctly rejected",
+      "E3_opt_levels": "AST optimizer alone at O1/Stack almost no size change (shapes -32 B current, 26464->26432 B; folded expressions 41/44/63/47 current); IR backend at O2 reduces executable size 58.4-60.7% vs O0 (19.12.2026); on 18.12.2026 O2 and O3 used identical passes, since 19.12.2026 O3 runs local conservative IR optimizer passes; O3 vs O2 measured 19.12.2026 (see E13); hypothesis H3 mostly refuted for AST optimizer alone",
+      "E4_snapshot_resume": "exact match of exit code, cycles, output, RAM, registers",
+      "E5_fuzzing": "233 GENO cases, 270 GEX cases, 190 source/token cases; only FormatError/CompileError, no crashes",
+      "E6_bootloader": "435 B <= 512; checksum/header failures exit 1 with BOOT messages",
+      "E7_fs_corruption": "19/19 FS tests; corruptions detected; full-disk error leaves fsck clean",
+      "E8_performance": "Fresh 18.12.2026: CPU best 0.514 M instr/s (median 0.882 s/400004 instr); boot to shell exit 795903 cycles/1.383 s; boot+fib 1688909 cycles/2.967 s; desktop 1 frame 13.73M cycles/24.57 s; shapes 6 frames 25.84M cycles/47.49 s; GFS host write 484 MiB/s (in-memory)",
+      "E9_fib_instruction_mix": "41.4% memory, 35.0% arithmetic on O1 stack-built fib.gx (39871 steps); IR O2 fib executes 15123 steps (-62.1%); no separate IR opcode profile",
+      "E10_gui": "O1 stack image: desktop 1 frame 13.73M cycles 24.57 s (0.041 fps); shapes 6 frames 25.84M cycles 47.49 s (0.126 fps); IR O2 apps in E12 faster but not in boot image",
+      "E11_failures": "NOP slide/double run fixed with trampoline; see ERRORS.md",
+      "E12_ir_backend": "O2 Stack vs O2 IR: fib 39871->15123 instructions (-62.1%), size 10788->4388 B (-59.3%); sort 178926->43699 (-75.6%), 11372->4892 B (-57.0%); desktop 10761348->1336783 (-87.6%), 27860->11140 B (-60.0%); shapes 23220657->2682956 (-88.4%), 23328->9776 B (-58.1%); outputs/exit equal (sort timer line normalized); spills IR: fib 16, sort 24, desktop 64 (61 forced/3 pressure), shapes 54 (50/4)",
+      "E13_o3_ir_optimizer": "O3 vs O2 (19.12.2026, deterministic VM): size fib 5572->5540 (-0.57%), sort 6028->5996 (-0.53%), desktop 12164->12036 (-1.05%), shapes 10944->10848 (-0.88%); retired instructions fib 15006->14790 (-1.44%), sort 42550->42447 (-0.24%), desktop 1336016->1332604 (-0.26%), shapes 2682424->2654972 (-1.02%); exit/frames/output hashes identical; spills unchanged; folded=0 because sema/AST already fold literals; gains from identities/propagation/DCE/block removal/jump threading"
+    }
+  },
+  "resource_usage": {
+    "work_time": "Working sessions on 2026-12-18, 2026-12-19 and 2026-12-20; exact hours not tracked; original 336-hour target is not exhausted or claimed",
+    "code_files_measured": 55,
+    "code_lines_measured": 16853,
+    "code_line_scope": "genesis/, genesis/lang/, lib/, os/, apps/, tools/, tests/, spec/isa.json (incl. blank lines/comments)",
+    "build_artifacts_size": "1.7 MiB build directory (disk image 1.31 MiB, images, JSON reports)",
+    "external_costs": "none (no paid APIs, cloud resources or hardware)",
+    "python_packages_installed": "none beyond standard library",
+    "runtime_requirements": "Python >= 3.10; test host Linux cloud sandbox"
+  },
+  "next_concrete_task": {
+    "title": "Level 5 hardening: file syscalls/brk, heap or MMU, guard/W^X; then threads/IPC/priorities and scheduler benchmark",
+    "files": [
+      "genesis/cpu.py",
+      "os/proc.gen",
+      "os/shell.gen",
+      "os/fs.gen",
+      "lib/std.gen",
+      "tests/test_cpu.py",
+      "tests/test_boot.py",
+      "KERNEL_DESIGN.md",
+      "ABI_SPECIFICATION.md",
+      "MEMORY_MODEL.md",
+      "PROJECT_STATE.md",
+      "project_state.json"
+    ],
+    "steps": [
+      "Add GFS file syscalls (open/read/write/close) or brk/heap",
+      "Decide on MMU/paging or document base-and-bound limits further; add guard/W^X if feasible (slot reuse zeroing and SCRATCH clearing already done)",
+      "Add threads/IPC/signals or priority/MLFQ scheduling and scheduler/context-switch benchmarks",
+      "Extend isolation/syscall/scheduler tests and update docs/JSON/state"
+    ],
+    "acceptance": "Existing 176 tests plus new tests pass; no unverified claims; benchmarks clearly dated; apps stay user-mode isolated with fault recovery, zeroed slot reuse and cleared SCRATCH."
+  },
+  "artifacts": {
+    "boot_image": "build/genesis.img",
+    "kernel": "build/kernel.gex",
+    "bootloader": "build/boot.bin",
+    "apps_dir": "build/apps/",
+    "manifest": "build/manifest.json",
+    "test_results": "build/test_results.json",
+    "benchmarks": "build/benchmarks.json",
+    "desktop_screenshot": "build/desktop.png",
+    "shapes_screenshot": "build/shapes.png",
+    "test_results_fast": "build/test_results_fast.json",
+    "ir_before": "build/ir_before.json",
+    "ir_after": "build/ir_after.json",
+    "work_items": "WORK_ITEMS_100.md",
+    "compiler_bench": "build/compiler_bench.json",
+    "ir_o2": "build/ir_o2.json",
+    "ir_o3": "build/ir_o3.json",
+    "user_mode_evidence": "ERRORS.md E-31..E-40; EXPERIMENTS.md E14"
+  },
+  "required_documents_present": [
+    "MISSION.md",
+    "PROJECT_STATE.md",
+    "ARCHITECTURE.md",
+    "CPU_SPECIFICATION.md",
+    "ISA_SPECIFICATION.md",
+    "LANGUAGE_SPECIFICATION.md",
+    "COMPILER_DESIGN.md",
+    "KERNEL_DESIGN.md",
+    "FILESYSTEM_SPECIFICATION.md",
+    "ABI_SPECIFICATION.md",
+    "OBJECT_FORMAT.md",
+    "MEMORY_MODEL.md",
+    "SECURITY_MODEL.md",
+    "NETWORK_DESIGN.md",
+    "GRAPHICS_DESIGN.md",
+    "RESEARCH.md",
+    "SOURCES.md",
+    "HYPOTHESES.md",
+    "EXPERIMENTS.md",
+    "BENCHMARKS.md",
+    "TEST_RESULTS.md",
+    "DECISIONS.md",
+    "ERRORS.md",
+    "FAILED_APPROACHES.md",
+    "TECHNICAL_DEBT.md",
+    "LIMITATIONS.md",
+    "CHANGELOG.md",
+    "ROADMAP.md",
+    "NEXT_STEPS.md",
+    "FINAL_REPORT.md",
+    "USER_GUIDE.md",
+    "DEVELOPER_GUIDE.md"
+  ],
+  "resume_instruction": "Read PROJECT_STATE.md, project_state.json, ARCHITECTURE.md, NEXT_STEPS.md and LIMITATIONS.md. Check git log/status and run python3 -m genesis test --fast. User-mode enforcement, syscall ABI, process PCB/fault recovery, round-robin timer scheduler and isolation review hardening (slot reuse zeroing, SCRATCH clearing, unified timer clock, fault-mode classification) are done on 2026-12-20 (176/176 full, 174+2 skipped fast; image SHA 422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e; benchmarks NOT re-measured). Start next_concrete_task (file syscalls/heap/MMU/guard, then threads/IPC/priorities/benchmark). Do not invent results; run tests, update JSON reports/docs; commit only when the user asks and do not push."
+}

@@ -1,0 +1,40 @@
+// Native system monitor application.
+use std;
+
+fn main() -> int {
+    puts("+---------------- SYSTEM MONITOR ----------------+\n");
+    puts("architecture : GENESIS-ISA v1.0 (32-bit virtual CPU)\n");
+    puts("RAM          : 4 MiB\n");
+    puts("display      : ");
+    let mut info: int = gfx_info();
+    print_int(info & 65535);
+    putc(120);
+    print_int((info >> 16) & 65535);
+    puts(" framebuffer at 0x20000000\n");
+    puts("timer low    : ");
+    print_int(ticks());
+    puts("\ntimer high   : ");
+    print_int(timer_hi());
+    puts("\nrandom state : ");
+    print_hex(random());
+    if in_user_mode() {
+        puts("\nstack        : user stack grows down from 0x0033fff0\n");
+    } else {
+        puts("\nstack        : host stack grows down from 0x003ffff0\n");
+    }
+    let mut t0: int = ticks();
+    let mut acc: int = 0;
+    for i in 0..10000 {
+        acc = acc + i;
+    }
+    let mut dt: int = ticks() - t0;
+    puts("busy loop    : 0+...+9999 = ");
+    print_int(acc);
+    puts(" in ");
+    print_int(dt);
+    puts(" timer ticks\n");
+    puts("virtual disk : 512-byte sectors, GFS1 filesystem\n");
+    puts("network      : isolated (no external network device)\n");
+    puts("+------------------------------------------------+\n");
+    return 0;
+}

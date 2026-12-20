@@ -1,1 +1,117 @@
-# Project-Genesis
+# PROJECT GENESIS
+
+GENESIS ist ein eigenständiges, vollständig selbst gebautes virtuelles Computerökosystem:
+eigene 32-Bit-ISA, CPU-Emulator/VM, Assembler, Linker, Objekt- und Executable-Format,
+Programmiersprache **Genesis**, Compiler, Standardbibliothek, Bootloader, Unikernel,
+Dateisystem **GFS1**, Shell, Debugger, Profiler, Test-Runner und native Anwendungen.
+
+Alles im Gast (Kernel, Shell, Dateisystemlogik, Apps, Grafik) läuft als **GENESIS-Maschincode
+auf der eigenen VM**. Python ist nur die Host-Implementierung von VM, Werkzeugen und Build.
+
+![GENESIS Desktop-Demo](build/desktop.png)
+
+![3D-Software-Renderer](build/shapes.png)
+
+## Schnellstart
+
+Voraussetzungen: Python ≥ 3.10, keine Drittanbieter-Pakete.
+
+```bash
+# 1. Bootloader, Kernel, 8 Apps und bootfähiges Disketten-/Platten-Image bauen
+python3 tools/build.py --opt 1
+
+# 2. GENESIS im eigenen virtuellen Computer booten (interaktiv im Terminal)
+python3 -m genesis boot build/genesis.img
+
+# 3. Skriptgesteuerter Boot, z. B. Desktop-Demo rendern und Frame speichern
+python3 -m genesis boot build/genesis.img \
+  --input "run desktop.gx\nexit\n" --frame build/desktop.png
+
+# 4. Automatisierte Tests (176 Tests; --fast überspringt die langen GUI-Frames)
+python3 -m genesis test --json build/test_results.json
+
+# 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
+python3 tools/bench.py --json build/benchmarks.json --with-gui
+python3 tools/bench.py --ir-only --ir-opt 2 --ir-json build/ir_o2.json   # O2-Baseline
+python3 tools/bench.py --ir-only --ir-opt 3 --ir-json build/ir_o3.json   # O3 gegen O2 (BENCHMARKS.md Abschnitt 5)
+```
+
+Nützliche Shell-Befehle nach dem Boot: `help`, `ls`, `cat readme.txt [datei2 …]`, `write`,
+`touch`, `cp`, `mv`, `edit`, `rm`, `mkdir`, `stat`,
+`run hello.gx|calc.gx|fib.gx|guess.gx|sort.gx|monitor.gx|desktop.gx|shapes.gx`,
+`spawn <app.gx>`, `wait [pid]`, `ps`, `sh demo.sh`, `fsck`, `history`, `sysinfo`, `exit`.
+Apps laufen im User-Modus in eigenen 256-KiB-Slots; die Shell ist PID 0 und der
+Round-Robin-Scheduler präemptiert User-Prozesse per Timer (Quantum 2000 Timer-Ticks).
+Vor jeder Slot-Wiederverwendung wird der Slot vollständig genullt; `SCRATCH` wird bei
+jedem Prozesswechsel genullt.
+
+Weitere Host-Werkzeuge:
+
+```bash
+python3 -m genesis compile apps/hello.gen -o build/hello.gex --app --asm
+python3 -m genesis compile prog.gen -o prog.gex --opt 3 --backend ir
+python3 -m genesis asm prog.asm -o prog.geno
+python3 -m genesis link prog.geno -o prog.gex
+python3 -m genesis disasm prog.gex --info
+python3 -m genesis run prog.gex
+python3 -m genesis debug prog.gex          # interaktiver Debugger
+python3 -m genesis profile prog.gex --json build/profile.json
+python3 -m genesis info build/genesis.img  # GEX1/GENO1/GFS1/Disk-Image
+python3 -m genesis fsck build/genesis.img
+python3 -m genesis isa-doc -o build/isa_reference.md
+python3 tools/mkfs.py --help
+```
+
+## Was funktioniert (Stand 20.12.2026)
+
+| Komponente | Status | Beleg |
+|---|---|---|
+| GENESIS-ISA (62 Einträge, 32 Bit, 16 Register, 11 CSRs, 13 Exception-Codes) | implementiert, getestet | `spec/isa.json`, `genesis/isa.py`, 18 ISA-Tests |
+| CPU/VM (4 MiB RAM, MMIO, Traps, CSRs, Atomics, Snapshots, User-Fenster, Kontext-Hardware, Timer-IRQ) | implementiert, getestet | `genesis/cpu.py`, 46 CPU/VM-Tests |
+| Assembler/Disassembler | implementiert, getestet | `genesis/asm.py`, `genesis/disasm.py` |
+| Linker + GENO1/GEX1-Formate | implementiert, getestet | `genesis/linker.py`, `genesis/formats.py` |
+| Sprache Genesis + Compiler (inkl. IR/CFG + lineare Regalloc ab O2, IR-Optimierer ab O3, System-Builtins) | implementiert (Kern), getestet | `genesis/lang/`, 40 Compiler-Tests |
+| Standardbibliothek (`std`, `gfx`) | implementiert (Teilmenge), getestet | `lib/std.gen`, `lib/gfx.gen` |
+| Bootloader | implementiert, getestet inkl. Fehlerfälle | `os/boot.asm` (435 B), `tests/test_boot.py` |
+| Kernel (Unikernel mit User-Mode) + Recovery-Shell | implementiert, getestet | `os/kernel.gen`, `os/proc.gen`, `os/shell.gen` |
+| Prozessverwaltung + Syscall-ABI + Round-Robin-Scheduler | implementiert, getestet (8 PIDs, 7 User-Slots, Quantum 2000 Timer-Ticks, Timer-Präemption, `spawn`/`wait`/`ps`, Slot-Nullung bei Wiederverwendung) | `os/proc.gen`, `ABI_SPECIFICATION.md`, Boot-Tests |
+| Speicherisolation | Base-and-Bound-Fenster 256 KiB/Slot, MMIO-Sperre, getrennte Stacks, privilegierte Instruktionen/CSRs, Slot-Nullung bei Wiederverwendung, `SCRATCH` beim Wechsel genullt; keine MMU/Paging | `genesis/cpu.py`, `tests/test_cpu.py`, Boot-Tests |
+| GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 20 FS-Tests |
+| Shell (22 Befehle) + 8 native Apps im User-Modus | implementiert, getestet | `os/shell.gen`, `apps/` |
+| GUI/Framebuffer + Desktop-Demo + 3D-Demo | Demo implementiert, getestet | `lib/gfx.gen`, `apps/desktop.gen`, `apps/shapes.gen` |
+| Debugger, Profiler, Test-Runner, Benchmarks | implementiert, getestet | `genesis/debug.py`, `tools/test_runner.py`, `tools/bench.py` |
+| Threads, IPC, Signale, MMU/Paging, Heap | **nicht implementiert** | Entwürfe in `KERNEL_DESIGN.md`, `ROADMAP.md` |
+| Netzwerk, Paketverwaltung, IDE, DB, Hardware-Verilog | **nicht implementiert** | Entwürfe in `NETWORK_DESIGN.md`, `ROADMAP.md` |
+| Self-Hosting-Compiler | **nicht implementiert** | erreicht Stage 0/1, nicht Stage 2–5 |
+
+Details, Einschränkungen und offene Punkte stehen in [FINAL_REPORT.md](FINAL_REPORT.md),
+[LIMITATIONS.md](LIMITATIONS.md) und [project_state.json](project_state.json).
+
+## Projektstruktur
+
+```
+genesis/            Host-Paket: isa, cpu, asm, linker, formats, disasm, debug, png, CLI
+genesis/lang/       Lexer, Parser, AST, Sema, Optimizer, IR/CFG, Regalloc, Codegen, Compiler-Treiber
+lib/                Gast-Standardbibliothek std.gen und Grafikbibliothek gfx.gen
+os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen auf GENESIS)
+apps/               8 native Anwendungen in Genesis
+spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
+tools/              build.py, mkfs.py, test_runner.py, bench.py
+tests/              176 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
+```
+
+## Dokumentation
+
+Pflichtdokumente: [MISSION](MISSION.md), [PROJECT_STATE](PROJECT_STATE.md), [ARCHITECTURE](ARCHITECTURE.md),
+[CPU_SPECIFICATION](CPU_SPECIFICATION.md), [ISA_SPECIFICATION](ISA_SPECIFICATION.md),
+[LANGUAGE_SPECIFICATION](LANGUAGE_SPECIFICATION.md), [COMPILER_DESIGN](COMPILER_DESIGN.md),
+[KERNEL_DESIGN](KERNEL_DESIGN.md), [FILESYSTEM_SPECIFICATION](FILESYSTEM_SPECIFICATION.md),
+[ABI_SPECIFICATION](ABI_SPECIFICATION.md), [OBJECT_FORMAT](OBJECT_FORMAT.md), [MEMORY_MODEL](MEMORY_MODEL.md),
+[SECURITY_MODEL](SECURITY_MODEL.md), [NETWORK_DESIGN](NETWORK_DESIGN.md), [GRAPHICS_DESIGN](GRAPHICS_DESIGN.md),
+[RESEARCH](RESEARCH.md), [SOURCES](SOURCES.md), [HYPOTHESES](HYPOTHESES.md), [EXPERIMENTS](EXPERIMENTS.md),
+[BENCHMARKS](BENCHMARKS.md), [TEST_RESULTS](TEST_RESULTS.md), [DECISIONS](DECISIONS.md), [ERRORS](ERRORS.md),
+[FAILED_APPROACHES](FAILED_APPROACHES.md), [TECHNICAL_DEBT](TECHNICAL_DEBT.md), [LIMITATIONS](LIMITATIONS.md),
+[CHANGELOG](CHANGELOG.md), [ROADMAP](ROADMAP.md), [NEXT_STEPS](NEXT_STEPS.md), [FINAL_REPORT](FINAL_REPORT.md),
+[USER_GUIDE](USER_GUIDE.md), [DEVELOPER_GUIDE](DEVELOPER_GUIDE.md).
+Maschinenlesbarer Zustand: [project_state.json](project_state.json).

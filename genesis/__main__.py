@@ -1,0 +1,574 @@
+"""Command-line interface for the GENESIS ecosystem."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import struct
+import sys
+
+from . import __version__, isa
+from .asm import Assembler, AssemblyError, assemble
+from .cpu import Machine, DEFAULT_LOAD_ADDR, SECTOR_SIZE
+from .debug import Debugger, profile_executable
+from .disasm import disassemble_executable, disassemble_object
+from .formats import (
+    FormatError, read_object, write_object, parse_executable, describe_executable, EXE_MAGIC, OBJ_MAGIC,
+)
+from .lang import Compiler, CompileError
+from .linker import link_objects, LinkError
+from .png import save_framebuffer_png
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_input(args) -> str | None:
+    script = getattr(args, "script", None)
+    inline = getattr(args, "input", None)
+    if script:
+        return Path(script).read_text(encoding="utf-8")
+    if inline is not None:
+        return inline.replace("\\n", "\n").replace("\\t", "\t")
+    return None
+
+
+def _finish_machine(m: Machine, args, *, show_output: bool = True) -> int:
+    output = m.output_text()
+    if show_output and not getattr(args, "quiet", False):
+        sys.stdout.write(output)
+        if output and not output.endswith("\n"):
+            sys.stdout.write("\n")
+    frame = getattr(args, "frame", None)
+    if frame:
+        if m.last_frame is None:
+            print(f"warning: no frame was published; writing initial framebuffer to {frame}", file=sys.stderr)
+            fb = bytes(m.vram)
+        else:
+            fb = m.last_frame
+        try:
+            save_framebuffer_png(frame, fb)
+        except OSError as exc:
+            print(f"frame error: {exc}", file=sys.stderr)
+            return 1
+        print(f"[frame saved: {frame}]")
+    if m.fault:
+        print(f"[fault] cause={m.fault['cause']} pc=0x{m.fault['pc']:08x}: {m.fault['message']}", file=sys.stderr)
+        return 1
+    if m.exit_code is None:
+        print(f"[vm] {m.stop_reason.kind}: {m.stop_reason.detail}", file=sys.stderr)
+        return 2
+    return int(m.exit_code)
+
+
+def cmd_run(args) -> int:
+    try:
+        data = Path(args.file).read_bytes()
+    except OSError as exc:
+        print(f"run error: {exc}", file=sys.stderr)
+        return 1
+    m = Machine(deterministic=True, trace=args.trace)
+    if args.trace:
+        m._trace_echo = True
+    try:
+        m.load_executable(data)
+    except FormatError as exc:
+        print(f"load error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        inp = _read_input(args)
+    except OSError as exc:
+        print(f"input error: {exc}", file=sys.stderr)
+        return 1
+    interactive = inp is None and args.script is None and sys.stdin.isatty()
+    if inp is not None:
+        m.feed(inp)
+    elif interactive:
+        def on_output(byte: int) -> None:
+            sys.stdout.buffer.write(bytes([byte])); sys.stdout.buffer.flush()
+        def on_input() -> int | None:
+            ch = sys.stdin.buffer.read(1)
+            return ch[0] if ch else None
+        m.on_output = on_output
+        m.on_input = on_input
+    elif args.script is None:
+        m.feed(sys.stdin.buffer.read())
+    reason = m.run(args.max_steps)
+    return _finish_machine(m, args, show_output=not interactive)
+
+
+def cmd_boot(args) -> int:
+    image = Path(args.image)
+    if not image.is_file():
+        print(f"boot error: image not found: {image}\nRun 'python3 -m genesis build' first.", file=sys.stderr)
+        return 1
+    try:
+        disk = image.read_bytes()
+    except OSError as exc:
+        print(f"boot error: {exc}", file=sys.stderr)
+        return 1
+    m = Machine(disk=disk, deterministic=True, trace=args.trace)
+    if args.trace:
+        m._trace_echo = True
+    try:
+        inp = _read_input(args)
+    except OSError as exc:
+        print(f"input error: {exc}", file=sys.stderr)
+        return 1
+    interactive = inp is None and args.script is None and sys.stdin.isatty()
+    if inp is not None:
+        m.feed(inp)
+    elif interactive:
+        def on_output(byte: int) -> None:
+            sys.stdout.buffer.write(bytes([byte])); sys.stdout.buffer.flush()
+        def on_input() -> int | None:
+            ch = sys.stdin.buffer.read(1)
+            return ch[0] if ch else None
+        m.on_output = on_output
+        m.on_input = on_input
+    elif args.script is None:
+        m.feed(sys.stdin.buffer.read())
+    try:
+        m.boot_disk(disk)
+    except ValueError as exc:
+        print(f"boot error: {exc}", file=sys.stderr)
+        return 1
+    m.run(args.max_steps)
+    return _finish_machine(m, args, show_output=not interactive)
+
+
+def cmd_compile(args) -> int:
+    try:
+        source = Path(args.source).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"compile error: cannot read {args.source}: {exc}", file=sys.stderr)
+        return 1
+    load = args.load
+    entry_symbol = "_start"
+    if args.app:
+        entry_symbol = "fn_main"
+        if load is None:
+            load = 0x300000
+    if load is None:
+        load = DEFAULT_LOAD_ADDR
+    compiler = Compiler(opt_level=args.opt, include_dirs=args.include, backend=args.backend)
+    try:
+        result = compiler.compile_source(source, str(args.source), load_addr=load, entry_symbol=entry_symbol)
+    except CompileError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if args.asm:
+        print(result.assembly)
+    assert result.executable is not None
+    try:
+        if args.obj:
+            Path(args.obj).write_bytes(write_object(result.object))
+        if args.output:
+            Path(args.output).write_bytes(result.executable.to_bytes())
+        else:
+            default_out = Path(args.source).with_suffix(".gex")
+            default_out.write_bytes(result.executable.to_bytes())
+            print(f"wrote {default_out}")
+        if args.emit_asm:
+            Path(args.emit_asm).write_text(result.assembly, encoding="utf-8")
+    except OSError as exc:
+        print(f"compile error: {exc}", file=sys.stderr)
+        return 1
+    if not args.quiet:
+        exe = result.executable
+        extra = ""
+        if result.ir_opt_stats is not None:
+            opt = result.ir_opt_stats
+            extra = (f" ir_opt_folded={opt.folded} ir_opt_identities={opt.identities}"
+                     f" ir_opt_dead_removed={opt.dead_removed}")
+        print(f"compiled {args.source}: backend={result.backend} opt={args.opt} "
+              f"code={exe.code_size} data={exe.data_size} "
+              f"entry=0x{exe.entry:08x} folded={result.opt_stats.folded_expressions} "
+              f"branches_removed={result.opt_stats.eliminated_branches}{extra}")
+    return 0
+
+
+def cmd_asm(args) -> int:
+    try:
+        source = Path(args.source).read_text(encoding="utf-8")
+        obj = Assembler().assemble(source, str(args.source), entry=args.entry)
+        data = write_object(obj)
+        Path(args.output).write_bytes(data)
+    except (OSError, AssemblyError) as exc:
+        print(f"assembly error: {exc}", file=sys.stderr)
+        return 1
+    print(f"assembled {args.source}: {len(obj.sections[0].data)} text bytes, {len(obj.sections[1].data)} data bytes -> {args.output}")
+    return 0
+
+
+def cmd_link(args) -> int:
+    try:
+        objects = [read_object(Path(path).read_bytes()) for path in args.objects]
+        exe = link_objects(objects, entry=args.entry, load_addr=args.load)
+        Path(args.output).write_bytes(exe.to_bytes())
+    except (OSError, FormatError, LinkError) as exc:
+        print(f"link error: {exc}", file=sys.stderr)
+        return 1
+    print(f"linked {len(objects)} object(s): entry=0x{exe.entry:08x} code={exe.code_size} data={exe.data_size} -> {args.output}")
+    return 0
+
+
+def cmd_disasm(args) -> int:
+    try:
+        data = Path(args.file).read_bytes()
+        if data[:4] == EXE_MAGIC:
+            text = disassemble_executable(data)
+            if args.info:
+                print(describe_executable(data))
+        elif data[:4] == OBJ_MAGIC:
+            text = disassemble_object(read_object(data))
+        else:
+            # Raw binary: treat as code at load address.
+            from .disasm import disassemble_code
+            text = disassemble_code(data, args.load)
+        if args.output:
+            Path(args.output).write_text(text + "\n", encoding="utf-8")
+    except (FormatError, ValueError, OSError) as exc:
+        print(f"disassembly error: {exc}", file=sys.stderr)
+        return 1
+    if args.output:
+        print(f"wrote {args.output}")
+    else:
+        print(text)
+    return 0
+
+
+def cmd_debug(args) -> int:
+    m = Machine()
+    try:
+        data = Path(args.file).read_bytes()
+        m.load_executable(data)
+    except (OSError, FormatError) as exc:
+        print(f"debug load error: {exc}", file=sys.stderr)
+        return 1
+    dbg = Debugger(m)
+    print(f"GENESIS-DEBUG: {args.file} entry=0x{m.pc:08x}. Type 'h' for help.")
+    print(dbg.registers())
+    for line in dbg.disassemble():
+        print(line)
+    interactive = sys.stdin.isatty()
+    if interactive:
+        print("(genesis-dbg) ", end="", flush=True)
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            if interactive:
+                print("(genesis-dbg) ", end="", flush=True)
+            continue
+        parts = line.split()
+        cmd = parts[0].lower()
+        try:
+            if cmd in ("q", "quit"):
+                break
+            if cmd in ("h", "help"):
+                print("b ADDR | bd ADDR | w ADDR | bl | s [N] | c [N] | r | m ADDR [N] | d [ADDR [N]] | st | stk [N] | bt | hist [N] | q")
+            elif cmd == "b":
+                dbg.add_breakpoint(int(parts[1], 0)); print("breakpoint set")
+            elif cmd == "bd":
+                dbg.remove_breakpoint(int(parts[1], 0)); print("breakpoint removed")
+            elif cmd == "w":
+                dbg.add_watchpoint(int(parts[1], 0)); print("watchpoint set")
+            elif cmd == "bl":
+                print(" ".join(f"0x{x:08x}" for x in sorted(dbg.breakpoints)) or "no breakpoints")
+            elif cmd == "s":
+                count = int(parts[1], 0) if len(parts) > 1 else 1
+                entry = None
+                for _ in range(count):
+                    if m.halted: break
+                    entry = dbg.step()
+                if entry:
+                    print(f"0x{entry.pc:08x}: {entry.word:08x}  {entry.text}")
+                print(dbg.registers())
+                for dl in dbg.disassemble(count=3): print(dl)
+            elif cmd == "c":
+                limit = int(parts[1], 0) if len(parts) > 1 else 100000
+                stop = dbg.run(limit)
+                print(f"stop: {stop.reason} at pc=0x{stop.pc:08x} {stop.detail}")
+                if stop.watch:
+                    for change in stop.watch["changed"]:
+                        print(f"  watch {change['address']}: {change['old']} -> {change['new']}")
+                print(dbg.registers())
+                for dl in dbg.disassemble(count=3): print(dl)
+            elif cmd == "r":
+                print(dbg.registers())
+            elif cmd == "m":
+                addr = int(parts[1], 0)
+                count = int(parts[2], 0) if len(parts) > 2 else 8
+                print(dbg.memory(addr, count))
+            elif cmd == "d":
+                if len(parts) == 1:
+                    print("\n".join(dbg.disassemble()))
+                elif len(parts) == 2:
+                    print("\n".join(dbg.disassemble(int(parts[1], 0))))
+                else:
+                    print("\n".join(dbg.disassemble(int(parts[1], 0), int(parts[2], 0))))
+            elif cmd == "st":
+                st = dbg.state()
+                print(f"pc=0x{st['pc']:08x} mode={st['mode']} cycles={st['cycles']} exit={st['exit_code']}")
+            elif cmd in ("stk", "stack"):
+                count = int(parts[1], 0) if len(parts) > 1 else 12
+                print(dbg.stack(count))
+            elif cmd == "bt":
+                print("\n".join(dbg.backtrace()))
+            elif cmd == "hist":
+                count = int(parts[1], 0) if len(parts) > 1 else 10
+                for entry in list(dbg.history)[-count:]:
+                    print(f"#{entry.step} 0x{entry.pc:08x}: {entry.word:08x}  {entry.text}")
+            else:
+                print(f"unknown debugger command: {cmd}")
+        except (IndexError, ValueError) as exc:
+            print(f"error: {exc}")
+        if interactive:
+            print("(genesis-dbg) ", end="", flush=True)
+    return 0
+
+
+def cmd_profile(args) -> int:
+    try:
+        data = Path(args.file).read_bytes()
+        result = profile_executable(data, max_steps=args.max_steps)
+    except (OSError, FormatError) as exc:
+        print(f"profile error: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        import json
+        try:
+            Path(args.json).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            print(f"profile error: {exc}", file=sys.stderr)
+            return 1
+    print(f"steps={result['steps']} stop={result['stop']} exit={result['exit_code']} fault={result['fault']}")
+    print("categories:", ", ".join(f"{k}={v}" for k, v in result["categories"].items()))
+    print("top opcodes:")
+    for name, count in list(result["opcodes"].items())[:args.top]:
+        pct = (100.0 * count / result["steps"]) if result["steps"] else 0.0
+        print(f"  {name:<8} {count:9d}  {pct:5.1f}%")
+    return 0 if result["fault"] is None else 1
+
+
+def cmd_isa_doc(args) -> int:
+    text = isa.render_markdown()
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"wrote {args.output}")
+    else:
+        print(text)
+    return 0
+
+
+def _print_gfs_info(data: bytes, label: str) -> None:
+    words = struct.unpack_from("<10I", data, 0)
+    print(f"{label}: GFS1 filesystem")
+    print(f"  magic      0x{words[0]:08x}")
+    print(f"  version    {words[1]}")
+    print(f"  block size {words[2]}")
+    print(f"  blocks     {words[3]}")
+    print(f"  inodes     {words[4]}")
+    print(f"  data start {words[7]}")
+    print(f"  hint       use 'genesis fsck <file>' to verify integrity")
+
+
+def cmd_info(args) -> int:
+    try:
+        data = Path(args.file).read_bytes()
+        if data[:4] == EXE_MAGIC:
+            for key, value in describe_executable(data).items():
+                print(f"{key:12s} {value}")
+            return 0
+        if data[:4] == OBJ_MAGIC:
+            obj = read_object(data)
+            print(f"object entry={obj.entry} sections={len(obj.sections)} symbols={len(obj.symbols)} relocations={len(obj.relocations)}")
+            for sec in obj.sections:
+                print(f"  section {sec.name}: {len(sec.data)} bytes")
+            for sym in obj.symbols:
+                print(f"  symbol {sym.name}: section={sym.section} value=0x{sym.value:x} global={sym.global_}")
+            return 0
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from tools.mkfs import GFS_MAGIC, FS_BLOCKS, BLOCK, FS_LBA
+        if len(data) == FS_BLOCKS * BLOCK and len(data) >= 40 and \
+                struct.unpack_from("<I", data, 0)[0] == GFS_MAGIC:
+            _print_gfs_info(data, "filesystem")
+            return 0
+        fs_offset = FS_LBA * BLOCK
+        if len(data) >= fs_offset + 4 and \
+                struct.unpack_from("<I", data, fs_offset)[0] == GFS_MAGIC:
+            if len(data) < fs_offset + 40:
+                raise FormatError("truncated GFS1 superblock")
+            _print_gfs_info(data[fs_offset:], f"disk image ({len(data)} bytes, GFS1 at LBA {FS_LBA})")
+            return 0
+    except (OSError, FormatError, ValueError, struct.error) as exc:
+        print(f"info error: {exc}", file=sys.stderr)
+        return 1
+    print(f"unrecognized file format: {args.file}", file=sys.stderr)
+    return 1
+
+
+def cmd_build(args) -> int:
+    sys.path.insert(0, str(ROOT))
+    from tools.build import build
+    build(opt=args.opt, verbose=not args.quiet)
+    return 0
+
+
+def cmd_test(args) -> int:
+    sys.path.insert(0, str(ROOT))
+    from tools.test_runner import main as runner_main
+    argv = []
+    if args.output:
+        argv += ["--json", args.output]
+    if args.pattern:
+        argv += ["--pattern", args.pattern]
+    if args.fast:
+        argv += ["--fast"]
+    if args.list_tests:
+        argv += ["--list"]
+    if args.no_build:
+        argv += ["--no-build"]
+    if args.failfast:
+        argv += ["--failfast"]
+    return runner_main(argv)
+
+
+def cmd_fsck(args) -> int:
+    sys.path.insert(0, str(ROOT))
+    from tools.mkfs import GFSImage, extract_fs, FS_BLOCKS, BLOCK
+    try:
+        data = Path(args.image).read_bytes()
+        if len(data) == FS_BLOCKS * BLOCK:
+            img = GFSImage(data)
+        else:
+            img = extract_fs(data)
+    except (OSError, ValueError, struct.error) as exc:
+        print(f"fsck error: {exc}", file=sys.stderr)
+        return 1
+    return img.fsck()
+
+
+def cmd_mkfs(args) -> int:
+    sys.path.insert(0, str(ROOT))
+    from tools.mkfs import main as mkfs_main
+    return mkfs_main(args.mkfs_args)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="genesis", description="GENESIS virtual computer ecosystem")
+    p.add_argument("--version", action="version", version=f"GENESIS {__version__}")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sp = sub.add_parser("build", help="build bootloader, kernel, apps and bootable disk")
+    sp.add_argument("--opt", type=int, default=1, choices=[0, 1, 2, 3])
+    sp.add_argument("--quiet", action="store_true")
+    sp.set_defaults(func=cmd_build)
+
+    sp = sub.add_parser("boot", help="boot the GENESIS OS from a disk image")
+    sp.add_argument("image", nargs="?", default=str(ROOT / "build" / "genesis.img"))
+    sp.add_argument("--input", help="scripted console input; \\n becomes a newline")
+    sp.add_argument("--script", help="file with console input")
+    sp.add_argument("--max-steps", type=int, default=100_000_000)
+    sp.add_argument("--frame", help="save last published framebuffer as PNG")
+    sp.add_argument("--trace", action="store_true")
+    sp.add_argument("--quiet", action="store_true")
+    sp.set_defaults(func=cmd_boot)
+
+    sp = sub.add_parser("run", help="run a GEX1 executable on the virtual CPU")
+    sp.add_argument("file")
+    sp.add_argument("--input")
+    sp.add_argument("--script")
+    sp.add_argument("--max-steps", type=int, default=5_000_000)
+    sp.add_argument("--frame")
+    sp.add_argument("--trace", action="store_true")
+    sp.add_argument("--quiet", action="store_true")
+    sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("compile", help="compile a Genesis source file")
+    sp.add_argument("source")
+    sp.add_argument("-o", "--output")
+    sp.add_argument("--obj", help="also write GENO1 object file")
+    sp.add_argument("--opt", type=int, default=1, choices=[0, 1, 2, 3])
+    sp.add_argument("--backend", choices=["auto", "stack", "ir"], default="auto",
+                    help="compiler backend: auto uses IR from O2, stack/ir force one")
+    sp.add_argument("--load", type=lambda x: int(x, 0), default=None)
+    sp.add_argument("--app", action="store_true", help="compile as loadable app (entry fn_main, load 0x300000)")
+    sp.add_argument("-I", "--include", action="append", default=[])
+    sp.add_argument("--asm", action="store_true", help="print generated assembly")
+    sp.add_argument("--emit-asm", help="write generated assembly to file")
+    sp.add_argument("--quiet", action="store_true")
+    sp.set_defaults(func=cmd_compile)
+
+    sp = sub.add_parser("asm", help="assemble a .asm file to a GENO1 object")
+    sp.add_argument("source")
+    sp.add_argument("-o", "--output", required=True)
+    sp.add_argument("--entry", default="_start")
+    sp.set_defaults(func=cmd_asm)
+
+    sp = sub.add_parser("link", help="link GENO1 objects to a GEX1 executable")
+    sp.add_argument("objects", nargs="+")
+    sp.add_argument("-o", "--output", required=True)
+    sp.add_argument("--entry", default="_start")
+    sp.add_argument("--load", type=lambda x: int(x, 0), default=DEFAULT_LOAD_ADDR)
+    sp.set_defaults(func=cmd_link)
+
+    sp = sub.add_parser("disasm", help="disassemble GEX1, GENO1 or raw code")
+    sp.add_argument("file")
+    sp.add_argument("-o", "--output")
+    sp.add_argument("--load", type=lambda x: int(x, 0), default=DEFAULT_LOAD_ADDR)
+    sp.add_argument("--info", action="store_true")
+    sp.set_defaults(func=cmd_disasm)
+
+    sp = sub.add_parser("info", help="show executable or object metadata")
+    sp.add_argument("file")
+    sp.set_defaults(func=cmd_info)
+
+    sp = sub.add_parser("debug", help="interactive instruction-level debugger")
+    sp.add_argument("file")
+    sp.set_defaults(func=cmd_debug)
+
+    sp = sub.add_parser("profile", help="profile opcode execution of a GEX1 program")
+    sp.add_argument("file")
+    sp.add_argument("--max-steps", type=int, default=5_000_000)
+    sp.add_argument("--top", type=int, default=12)
+    sp.add_argument("--json")
+    sp.set_defaults(func=cmd_profile)
+
+    sp = sub.add_parser("isa-doc", help="generate ISA reference from spec/isa.json")
+    sp.add_argument("-o", "--output")
+    sp.set_defaults(func=cmd_isa_doc)
+
+    sp = sub.add_parser("fsck", help="check a GENESIS disk or GFS1 image")
+    sp.add_argument("image")
+    sp.set_defaults(func=cmd_fsck)
+
+    sp = sub.add_parser("mkfs", help="GFS1 filesystem tool (use: genesis mkfs --help)")
+    sp.add_argument("mkfs_args", nargs=argparse.REMAINDER)
+    sp.set_defaults(func=cmd_mkfs)
+
+    sp = sub.add_parser("test", help="run the automated test suite")
+    sp.add_argument("--json", dest="output", help="write machine-readable results")
+    sp.add_argument("--pattern", default="test_*.py")
+    sp.add_argument("--fast", action="store_true", help="skip long GUI/3D integration tests")
+    sp.add_argument("--list", dest="list_tests", action="store_true",
+                    help="list discovered tests without running them")
+    sp.add_argument("--no-build", action="store_true", help="do not rebuild a stale disk image")
+    sp.add_argument("--failfast", action="store_true", help="stop after the first test failure")
+    sp.set_defaults(func=cmd_test)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.func(args) or 0)
+    except BrokenPipeError:
+        return 0
+    except KeyboardInterrupt:
+        print("\ninterrupted", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
