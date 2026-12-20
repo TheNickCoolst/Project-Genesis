@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run fast test suite
+        run: python3 -m genesis test --fast --json build/test_results_fast.json
+      - name: Check build manifest
+        run: python3 -m unittest tests.test_cli.TestCLI.test_build_manifest_matches_artifacts

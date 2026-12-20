@@ -1,0 +1,33 @@
+name: Auto-merge
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge tested PR labeled autopr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          PR=$(gh pr list --repo "$REPO" --state open --label autopr --head "$HEAD_BRANCH" \
+            --json number --jq '.[0].number // empty')
+          if [ -z "$PR" ]; then
+            echo "No open autopr PR for branch $HEAD_BRANCH; nothing to do."
+            exit 0
+          fi
+          echo "CI passed for PR #$PR ($HEAD_BRANCH); merging."
+          gh pr merge "$PR" --repo "$REPO" --squash --delete-branch
