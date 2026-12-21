@@ -43,6 +43,10 @@ const SYS_SEND: int = 17;
 const SYS_RECV: int = 18;
 const SYS_KILL: int = 19;
 const SYS_RECV_WAIT: int = 20;
+const SYS_GETPPID: int = 21;
+const SYS_SLEEP: int = 22;
+const SYS_TIME: int = 23;
+const SYS_CLOCK: int = 24;
 const SIG_INT: int = 2;
 const SIG_KILL: int = 9;
 const SIG_TERM: int = 15;
@@ -73,6 +77,22 @@ fn sys_exit(code: int) -> int {
 
 fn sys_getpid() -> int {
     return syscall(SYS_GETPID, 0, 0, 0, 0);
+}
+
+fn sys_getppid() -> int {
+    return syscall(SYS_GETPPID, 0, 0, 0, 0);
+}
+
+fn sys_sleep(n_ticks: int) -> int {
+    return syscall(SYS_SLEEP, n_ticks, 0, 0, 0);
+}
+
+fn sys_time() -> int {
+    return syscall(SYS_TIME, 0, 0, 0, 0);
+}
+
+fn sys_clock() -> int {
+    return syscall(SYS_CLOCK, 0, 0, 0, 0);
 }
 
 fn sys_write(fd: int, buf: ptr, words: int) -> int {

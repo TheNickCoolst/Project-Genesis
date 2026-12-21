@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Prozesse: getppid, time/clock und Scheduler-Sleep)
+
+### Prozesse und Syscalls (`os/proc.gen`, `lib/std.gen`, `os/shell.gen`)
+- **Parent-PID im PCB und `SYS_GETPPID` `#55` `#61`:** Neues Feld
+  `proc_parent` speichert die PID des Erzeugers (Shell = 0), wird bei Initiali-
+  sierung und Reap geleert und in `ps` als Spalte `ppid` angezeigt.
+  `SYS_GETPPID` (21) liefert den Wert; Binding `sys_getppid()`.
+- **`SYS_TIME` und `SYS_CLOCK` `#62`:** Nummern 23 und 24 liefern die
+  Timer-Ticks (`ticks()`); Bindings `sys_time()` und `sys_clock()`.
+- **`SYS_SLEEP` `#63`:** `sys_sleep(n)` blockiert den Prozess für `n` Ticks
+  mit `ST_WAITING` und neuem Wartegrund `WAIT_SLEEP`. Der Scheduler weckt ihn
+  in `proc_wake_sleepers()` (vor jeder Auswahl), sobald `ticks()` die Wake-
+  Marke erreicht. `n = 0` kehrt sofort mit 0 zurück; negative Ticks liefern
+  `-1`. Andere Prozesse laufen währenddessen weiter.
+- Keine großen neuen Arrays: nur zwei 8-Wort-Tabellen (`proc_parent`,
+  `proc_wake_tick`).
+
+### Tests
+- Neuer Boot-Test `test_sys_getppid_time_clock_and_sleep`: `sys_getppid()`,
+  monotone `sys_time()`/`sys_clock()`, `sys_sleep(0)`, negatives
+  `sys_sleep(-5)` -> `-1`, echte `sys_sleep(3000)`-Wartezeit, `ps` mit
+  `ppid`-Spalte, `waiting`-Zustand während des Sleeps, anderer Prozess läuft
+  in der Wartezeit, Wecken danach, kein Hängen.
+- `test_shell_df_blocks_and_recovery_error` nutzt jetzt den Startwert aus
+  `fsck` statt fester 398 Blöcke (durch die größeren Apps sind es 409).
+- Volle lokale Suite nach dieser Änderung: 191/191 grün in 342,5 s.
+- Kernel 256.448 B (Code 166.528, Daten 89.888), 4.704 B frei vor LBA 512;
+  Image-SHA256
+  `4ee09d0f31a222e0cda1e9d3808a83944cfe7dc7c33498727d4f341b5007aaf1`.
+
 ## Unveröffentlicht — 21.12.2026 (FS: df für belegte und freie Blöcke)
 
 ### Dateisystem und Shell (`os/fs.gen`, `os/shell.gen`)

@@ -319,7 +319,7 @@ fn shell_wait_all() {
 }
 
 fn shell_ps() {
-    puts("pid state    entry       exit switches prio limit\n");
+    puts("pid state    entry       exit switches prio limit ppid\n");
     for pid in 0..MAX_PROCS {
         if proc_state[pid] != ST_FREE {
             print_int(pid);
@@ -349,6 +349,8 @@ fn shell_ps() {
             print_int(proc_prio[pid]);
             puts("    ");
             print_int(proc_limit[pid]);
+            puts("    ");
+            print_int(proc_parent[pid]);
             println();
         }
     }
