@@ -180,8 +180,20 @@ def cmd_compile(args) -> int:
     except OSError as exc:
         print(f"compile error: {exc}", file=sys.stderr)
         return 1
+    exe = result.executable
+    elapsed = time.perf_counter() - started
+    if getattr(args, "json", False):
+        payload = {
+            "source": args.source, "backend": result.backend, "opt": args.opt,
+            "code": exe.code_size, "data": exe.data_size, "entry": exe.entry,
+            "folded": result.opt_stats.folded_expressions,
+            "branches_removed": result.opt_stats.eliminated_branches,
+        }
+        if args.timing:
+            payload["time_seconds"] = round(elapsed, 4)
+        print(json.dumps(payload, sort_keys=True))
+        return 0
     if not args.quiet:
-        exe = result.executable
         extra = ""
         if result.ir_opt_stats is not None:
             opt = result.ir_opt_stats
@@ -192,7 +204,7 @@ def cmd_compile(args) -> int:
               f"entry=0x{exe.entry:08x} folded={result.opt_stats.folded_expressions} "
               f"branches_removed={result.opt_stats.eliminated_branches}{extra}")
     if getattr(args, "timing", False):
-        print(f"compile time: {time.perf_counter() - started:.4f} s")
+        print(f"compile time: {elapsed:.4f} s")
     return 0
 
 
@@ -438,6 +450,55 @@ def cmd_info(args) -> int:
         return 1
     print(f"unrecognized file format: {args.file}", file=sys.stderr)
     return 1
+
+
+def cmd_objdump(args) -> int:
+    try:
+        data = Path(args.file).read_bytes()
+        start = getattr(args, "start", None)
+        count = getattr(args, "count", None)
+        if data[:4] == EXE_MAGIC:
+            fields = describe_executable(data)
+            lines = ["GEX1 executable:"] + [f"  {k:12s} {v}" for k, v in fields.items()]
+            text = disassemble_executable(data, start_addr=start, count=count)
+        elif data[:4] == OBJ_MAGIC:
+            obj = read_object(data)
+            lines = ["GENO1 object:", f"  entry        {obj.entry}",
+                     f"  sections     {len(obj.sections)}", f"  symbols      {len(obj.symbols)}",
+                     f"  relocations  {len(obj.relocations)}"]
+            for sec in obj.sections:
+                lines.append(f"  section {sec.name}: {len(sec.data)} bytes")
+            text = disassemble_object(obj, start_addr=start, count=count)
+        else:
+            print(f"objdump error: unrecognized file format: {args.file}", file=sys.stderr)
+            return 1
+    except (OSError, FormatError, ValueError) as exc:
+        print(f"objdump error: {exc}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    print()
+    print(text)
+    return 0
+
+
+def cmd_symtab(args) -> int:
+    try:
+        data = Path(args.file).read_bytes()
+        if data[:4] != OBJ_MAGIC:
+            raise FormatError("symtab export is only available for GENO1 object files")
+        obj = read_object(data)
+    except (OSError, FormatError, ValueError) as exc:
+        print(f"symtab error: {exc}", file=sys.stderr)
+        return 1
+    symbols = [{"name": sym.name, "section": sym.section, "value": sym.value,
+                "global": sym.global_} for sym in obj.symbols]
+    if getattr(args, "json", False):
+        print(json.dumps({"format": "GENO1", "symbols": symbols}, sort_keys=True))
+    else:
+        print("name section value global")
+        for sym in symbols:
+            print(f"{sym['name']} {sym['section']} 0x{sym['value']:08x} {int(sym['global'])}")
+    return 0
 
 
 def cmd_build(args) -> int:
@@ -742,6 +803,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--emit-asm", help="write generated assembly to file")
     sp.add_argument("--quiet", action="store_true")
     sp.add_argument("--timing", action="store_true", help="print elapsed compile time")
+    sp.add_argument("--json", action="store_true", help="print the compile result as JSON")
     sp.set_defaults(func=cmd_compile)
 
     sp = _add_subparser(sub, "asm", "assemble a .asm file to a GENO1 object",
@@ -789,6 +851,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--top", type=int, default=12)
     sp.add_argument("--json")
     sp.set_defaults(func=cmd_profile)
+
+    sp = _add_subparser(sub, "objdump", "show headers and disassembly of a GEX1/GENO1 file",
+                        "genesis objdump build/apps/hello.gx --count 8")
+    sp.add_argument("file")
+    sp.add_argument("--start", type=lambda x: int(x, 0),
+                   help="first address to disassemble")
+    sp.add_argument("--count", type=int, help="maximum number of instructions")
+    sp.set_defaults(func=cmd_objdump)
+
+    sp = _add_subparser(sub, "symtab", "export the symbol table of a GENO1 object",
+                        "genesis symtab prog.geno --json")
+    sp.add_argument("file")
+    sp.add_argument("--json", action="store_true", help="print symbols as JSON")
+    sp.set_defaults(func=cmd_symtab)
 
     sp = _add_subparser(sub, "trace", "run a GEX1 executable and print each instruction",
                         "genesis trace build/apps/hello.gx")

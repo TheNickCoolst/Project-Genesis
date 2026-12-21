@@ -14,12 +14,12 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 | 6 | 412 `genesis new app` | CLI | umgesetzt 21.12.2026 |
 | 7 | 414 Watch-Mode | CLI | offen |
 | 8 | 415 Farbige Ausgabe | CLI | offen |
-| 9 | 416 JSON-Ausgabe für weitere Befehle | CLI | offen |
+| 9 | 416 JSON-Ausgabe für weitere Befehle | CLI | umgesetzt 21.12.2026 (`compile --json`) |
 | 10 | 420 Hilfeseite erweitern | CLI | umgesetzt 21.12.2026 |
 | 11 | 244 Fuzz für den Parser | Tests | erledigt (Bestand, 21.12.2026 geprüft) |
-| 12 | 245 Fuzz für Optimierungen | Tests | offen |
+| 12 | 245 Fuzz für Optimierungen | Tests | umgesetzt 21.12.2026 |
 | 13 | 247 Fuzz für Syscall-Nummern | Tests | offen |
-| 14 | 248 Fuzz für Dateisystem-Bilder | Tests | offen |
+| 14 | 248 Fuzz für Dateisystem-Bilder | Tests | umgesetzt 21.12.2026 |
 | 15 | 251 Regressionstest-Liste | Tests | umgesetzt 21.12.2026 |
 | 16 | 252 Benchmark als Test | Tests | offen |
 | 17 | 257 Timeout pro Test | Tests | umgesetzt 21.12.2026 |
@@ -87,8 +87,8 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 | 79 | 173 Array-Literale | Sprache | offen |
 | 80 | 179 Labels und `goto` | Sprache | offen |
 | 81 | 221 Disassembler mit Labels | Toolchain | offen |
-| 82 | 225 Symtab-Export | Toolchain | offen |
-| 83 | 226 `objdump` | Toolchain | offen |
+| 82 | 225 Symtab-Export | Toolchain | umgesetzt 21.12.2026 |
+| 83 | 226 `objdump` | Toolchain | umgesetzt 21.12.2026 |
 | 84 | 231 Map-Datei | Toolchain | offen |
 | 85 | 232 Compiler-Zeitmessung | Toolchain | umgesetzt 21.12.2026 |
 | 86 | 233 Größenreport pro Funktion | Toolchain | offen |
@@ -109,8 +109,9 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 
 ## Fortschritt
 
-- 12/100 erledigt (Ideen 403, 407, 408, 406, 410, 412, 232, 420, 244, 251, 257, 440).
+- 17/100 erledigt (Ideen 403, 407, 408, 406, 410, 412, 232, 420, 244, 251, 257, 440,
+  416, 245, 248, 225, 226).
 - Sprint-Start: Cloud-CI führt die vollständige Testsuite bei jedem PR/Push aus
   (PR #47).
-- Nächste Schritte: Observable-CLI (415 Farbausgabe, 416 JSON), Parser-Fuzz für
-  Optimierungen (245), FS-Bild-Fuzz (248) und Toolchain (221, 225, 233).
+- Nächste Schritte: CLI (414 Watch-Mode, 415 Farbausgabe), Toolchain (221 Labels,
+  233 Größenreport, 240 Hotspots) und Kernel (266 Panic-Screen, 267 Log-Ring).

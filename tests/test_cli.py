@@ -354,6 +354,44 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertRegex(r.stdout, r"compile time: \d+\.\d{4} s")
             self.assertTrue(exe.is_file())
+            r = cli("compile", str(src), "-o", str(exe), "--timing", "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            payload = json.loads(r.stdout)
+            self.assertEqual(payload["backend"], "stack")
+            self.assertGreater(payload["code"], 0)
+            self.assertGreater(payload["time_seconds"], 0.0)
+
+    def test_objdump_and_symtab_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "prog.gen"
+            exe = Path(tmp) / "prog.gex"
+            asm_src = Path(tmp) / "prog.asm"
+            obj = Path(tmp) / "prog.geno"
+            src.write_text("fn main() -> int { return 1; }\n", encoding="utf-8")
+            r = cli("compile", str(src), "-o", str(exe), "--quiet")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("objdump", str(exe), "--count", "2")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("GEX1 executable:", r.stdout)
+            self.assertIn("00010000:", r.stdout)
+            asm_src.write_text("_start:\n  li a0, 1\n  exit a0\n", encoding="utf-8")
+            r = cli("asm", str(asm_src), "-o", str(obj))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("objdump", str(obj))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("GENO1 object:", r.stdout)
+            self.assertIn("_start:", r.stdout)
+            r = cli("symtab", str(obj))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("_start", r.stdout)
+            r = cli("symtab", str(obj), "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            payload = json.loads(r.stdout)
+            self.assertEqual(payload["format"], "GENO1")
+            self.assertTrue(any(sym["name"] == "_start" for sym in payload["symbols"]))
+            r = cli("symtab", str(exe))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("GENO1", r.stderr)
 
     def test_help_shows_usage_examples(self):
         r = cli("--help")
@@ -382,6 +420,8 @@ class TestCLI(unittest.TestCase):
             ("debug", "genesis debug build/apps/hello.gx"),
             ("profile", "genesis profile build/apps/hello.gx --json build/profile.json"),
             ("isa-doc", "genesis isa-doc -o build/isa_reference.md"),
+            ("objdump", "genesis objdump build/apps/hello.gx --count 8"),
+            ("symtab", "genesis symtab prog.geno --json"),
         ):
             h = cli(command, "--help")
             self.assertEqual(h.returncode, 0, (command, h.stderr))

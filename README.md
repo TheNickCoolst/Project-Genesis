@@ -29,7 +29,7 @@ python3 -m genesis boot build/genesis.img
 python3 -m genesis boot build/genesis.img \
   --input "run desktop.gx\nexit\n" --frame build/desktop.png
 
-# 4. Automatisierte Tests (245 Tests; --fast überspringt die langen GUI-Frames)
+# 4. Automatisierte Tests (248 Tests; --fast überspringt die langen GUI-Frames)
 python3 -m genesis test --json build/test_results.json
 
 # 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
@@ -69,6 +69,9 @@ python3 -m genesis stats --json            # source, test and build statistics
 python3 -m genesis clean --dry-run         # show cache/temp cleanup targets
 python3 -m genesis new app demo --output /tmp/demo.gen  # app template
 python3 -m genesis trace build/apps/hello.gx  # instruction execution trace
+python3 -m genesis objdump build/apps/hello.gx --count 8  # headers and disassembly
+python3 -m genesis symtab prog.geno --json  # symbol table of a GENO1 object
+python3 -m genesis compile apps/hello.gen -o /tmp/hello.gex --json  # compile result as JSON
 python3 -m genesis test --list --filter desktop  # filter tests by name
 python3 -m genesis test --timeout 60 --pattern test_cli.py  # per-test timeout
 python3 -m genesis isa-doc -o build/isa_reference.md
@@ -81,9 +84,9 @@ python3 tools/mkfs.py --help
 |---|---|---|
 | GENESIS-ISA (62 Einträge, 32 Bit, 16 Register, 11 CSRs, 13 Exception-Codes) | implementiert, getestet | `spec/isa.json`, `genesis/isa.py`, 29 ISA-Tests |
 | CPU/VM (4 MiB RAM, MMIO, Traps, CSRs, Atomics, Snapshots, User-Fenster, Kontext-Hardware, Timer-IRQ) | implementiert, getestet | `genesis/cpu.py`, 50 CPU/VM-Tests |
-| Assembler/Disassembler | implementiert, getestet | `genesis/asm.py`, `genesis/disasm.py` |
+| Assembler/Disassembler, `objdump`/`symtab` | implementiert, getestet | `genesis/asm.py`, `genesis/disasm.py`, `genesis/__main__.py` |
 | Linker + GENO1/GEX1-Formate | implementiert, getestet | `genesis/linker.py`, `genesis/formats.py` |
-| Sprache Genesis + Compiler (inkl. IR/CFG + lineare Regalloc ab O2, IR-Optimierer ab O3, System-Builtins) | implementiert (Kern), getestet | `genesis/lang/`, 48 Compiler-Tests |
+| Sprache Genesis + Compiler (inkl. IR/CFG + lineare Regalloc ab O2, IR-Optimierer ab O3, System-Builtins) | implementiert (Kern), getestet | `genesis/lang/`, 49 Compiler-Tests |
 | Standardbibliothek (`std`, `gfx`) | implementiert (Teilmenge), getestet | `lib/std.gen`, `lib/gfx.gen` |
 | Bootloader | implementiert, getestet inkl. Fehlerfälle | `os/boot.asm` (435 B), `tests/test_boot.py` |
 | Kernel (Unikernel mit User-Mode) + Recovery-Shell | implementiert, getestet | `os/kernel.gen`, `os/proc.gen`, `os/shell.gen` |
@@ -91,7 +94,7 @@ python3 tools/mkfs.py --help
 | IPC, Signale, Zeitlimits | implementiert, getestet (FIFO-Warteschlange mit 4 Nachrichten à 32 Wörtern pro Prozess, `SEND`/`RECV` nicht blockierend, `RECV_WAIT` blockierend; `KILL`/Shell `kill` mit Signalen 1..31, Exit `128+sig`; Shell-Limit in Timer-Quanten, Timeout mit Exit 124) | `os/proc.gen`, `os/shell.gen`, `lib/std.gen`, Boot-Tests |
 | Dateisyscalls + Heap | teilweise implementiert, getestet (`OPEN`/`READ`/`CLOSE`/`WRITE` auf Root-Wortdateien, 4 fds/Prozess, 1 Writer global; Heap `heap_alloc`/`heap_free` mit 8-Byte-Header, First-Fit-Frei-Liste und `SYS_BRK`-Wachstum, genullte Nutzdaten; kein `realloc`, kein Paging) | `os/proc.gen`, `lib/std.gen`, `ABI_SPECIFICATION.md`, Boot-Tests |
 | Speicherisolation | Base-and-Bound-Fenster 256 KiB/Slot, MMIO-Sperre, getrennte Stacks, privilegierte Instruktionen/CSRs, Slot-Nullung bei Wiederverwendung, `SCRATCH` beim Wechsel genullt; keine MMU/Paging | `genesis/cpu.py`, `tests/test_cpu.py`, Boot-Tests |
-| GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 21 FS-Tests |
+| GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 22 FS-Tests |
 | Shell (31 Befehle) + 8 native Apps im User-Modus | implementiert, getestet | `os/shell.gen`, `apps/` |
 | GUI/Framebuffer + Desktop-Demo + 3D-Demo | Demo implementiert, getestet | `lib/gfx.gen`, `apps/desktop.gen`, `apps/shapes.gen` |
 | Debugger, Profiler, Test-Runner (`--filter`), `doctor`/`stats`, Benchmarks | implementiert, getestet | `genesis/debug.py`, `genesis/__main__.py`, `tools/test_runner.py`, `tools/bench.py` |
@@ -118,7 +121,7 @@ os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen au
 apps/               8 native Anwendungen in Genesis
 spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
 tools/              build.py, mkfs.py, package.py, coverage.py, test_runner.py, bench.py, sync_doc_counts.py
-tests/              245 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+tests/              248 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
 build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
 ```
 
