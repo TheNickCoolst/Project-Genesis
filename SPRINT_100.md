@@ -9,9 +9,9 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 | 1 | 403 `genesis test --filter` | CLI | umgesetzt 21.12.2026 |
 | 2 | 407 `genesis doctor` | CLI | umgesetzt 21.12.2026 |
 | 3 | 408 `genesis stats` | CLI | umgesetzt 21.12.2026 |
-| 4 | 406 `genesis clean` | CLI | offen |
-| 5 | 410 `genesis trace` | CLI | offen |
-| 6 | 412 `genesis new app` | CLI | offen |
+| 4 | 406 `genesis clean` | CLI | umgesetzt 21.12.2026 |
+| 5 | 410 `genesis trace` | CLI | umgesetzt 21.12.2026 |
+| 6 | 412 `genesis new app` | CLI | umgesetzt 21.12.2026 |
 | 7 | 414 Watch-Mode | CLI | offen |
 | 8 | 415 Farbige Ausgabe | CLI | offen |
 | 9 | 416 JSON-Ausgabe für weitere Befehle | CLI | offen |
@@ -90,7 +90,7 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 | 82 | 225 Symtab-Export | Toolchain | offen |
 | 83 | 226 `objdump` | Toolchain | offen |
 | 84 | 231 Map-Datei | Toolchain | offen |
-| 85 | 232 Compiler-Zeitmessung | Toolchain | offen |
+| 85 | 232 Compiler-Zeitmessung | Toolchain | umgesetzt 21.12.2026 |
 | 86 | 233 Größenreport pro Funktion | Toolchain | offen |
 | 87 | 234 `strip` für Symbole | Toolchain | offen |
 | 88 | 238 Hex-Patch im Debugger | Toolchain | offen |
@@ -109,7 +109,8 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 
 ## Fortschritt
 
-- 3/100 umgesetzt (Ideen 403, 407, 408).
+- 7/100 umgesetzt (Ideen 403, 407, 408, 406, 410, 412, 232).
 - Sprint-Start: Cloud-CI führt die vollständige Testsuite bei jedem PR/Push aus
   (PR #47).
-- Nächste Schritte: weitere CLI-Ideen (406, 410, 412) und Testwerkzeuge (244, 257).
+- Nächste Schritte: Testwerkzeuge (257 Timeout pro Test, 244 Parser-Fuzz) und
+  die restlichen CLI-Ideen (414 Watch-Mode, 415 Farbausgabe, 416 JSON, 420 Hilfe).

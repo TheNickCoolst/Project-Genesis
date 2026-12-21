@@ -302,6 +302,59 @@ class TestCLI(unittest.TestCase):
         self.assertGreater(stats["build"]["image_bytes"], 0)
         self.assertEqual(stats["build"]["apps"], 8)
 
+    def test_clean_dry_run_and_remove_generated_files(self):
+        archive = ROOT / "build" / "genesis-src.tar.gz"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        archive.write_bytes(b"temporary archive")
+        self.addCleanup(lambda: archive.unlink(missing_ok=True))
+        r = cli("clean", "--dry-run")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("would remove build/genesis-src.tar.gz", r.stdout)
+        self.assertTrue(archive.exists())
+        r = cli("clean")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("removed build/genesis-src.tar.gz", r.stdout)
+        self.assertFalse(archive.exists())
+
+    def test_trace_command_prints_execution_trace(self):
+        r = cli("trace", str(ROOT / "build" / "apps" / "hello.gx"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("Hello from a native Genesis application!", r.stdout)
+        self.assertRegex(r.stdout, r"(?m)^[0-9a-f]{8}: [0-9a-f]{8} ")
+
+    def test_new_app_template_compiles_and_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "demo.gen"
+            exe = Path(tmp) / "demo.gex"
+            r = cli("new", "app", "demo", "--output", str(src))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            text = src.read_text(encoding="utf-8")
+            self.assertIn("fn main() -> int", text)
+            self.assertIn("Hello from demo!", text)
+            r = cli("compile", str(src), "-o", str(exe), "--app", "--quiet")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("run", str(exe))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("Hello from demo!", r.stdout)
+            r = cli("new", "app", "demo", "--output", str(src))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("already exists", r.stderr)
+            r = cli("new", "app", "demo", "--output", str(src), "--force")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("new", "app", "bad-name", "--output", str(Path(tmp) / "bad.gen"))
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("must match", r.stderr)
+
+    def test_compile_timing_flag_prints_elapsed_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "prog.gen"
+            exe = Path(tmp) / "prog.gex"
+            src.write_text("fn main() -> int { return 1; }\n", encoding="utf-8")
+            r = cli("compile", str(src), "-o", str(exe), "--timing")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertRegex(r.stdout, r"compile time: \d+\.\d{4} s")
+            self.assertTrue(exe.is_file())
+
     def test_help_shows_usage_examples(self):
         r = cli("--help")
         self.assertEqual(r.returncode, 0, r.stderr)

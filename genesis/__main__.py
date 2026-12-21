@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import sys
+import time
 
 from . import __version__, isa
 from .asm import Assembler, AssemblyError, assemble
@@ -141,6 +143,7 @@ def cmd_boot(args) -> int:
 
 
 def cmd_compile(args) -> int:
+    started = time.perf_counter()
     try:
         source = Path(args.source).read_text(encoding="utf-8")
     except OSError as exc:
@@ -188,6 +191,8 @@ def cmd_compile(args) -> int:
               f"code={exe.code_size} data={exe.data_size} "
               f"entry=0x{exe.entry:08x} folded={result.opt_stats.folded_expressions} "
               f"branches_removed={result.opt_stats.eliminated_branches}{extra}")
+    if getattr(args, "timing", False):
+        print(f"compile time: {time.perf_counter() - started:.4f} s")
     return 0
 
 
@@ -463,6 +468,76 @@ def cmd_test(args) -> int:
     return runner_main(argv)
 
 
+def cmd_clean(args) -> int:
+    targets: set[Path] = set()
+    for base in (ROOT / "genesis", ROOT / "tools", ROOT / "tests"):
+        if base.is_dir():
+            targets.update(path for path in base.rglob("__pycache__") if path.is_dir())
+            targets.update(path for path in base.rglob("*.pyc")
+                           if path.is_file() and "__pycache__" not in path.parts)
+    for rel in ("build/genesis-src.tar.gz", "build/genesis-src.tar.gz.sha256", ".coverage"):
+        path = ROOT / rel
+        if path.exists():
+            targets.add(path)
+    targets = sorted(targets)
+    if not targets:
+        print("clean: nothing to remove")
+        return 0
+    dry_run = bool(getattr(args, "dry_run", False))
+    for path in targets:
+        label = str(path.relative_to(ROOT))
+        if dry_run:
+            print(f"would remove {label}")
+        elif path.is_dir():
+            shutil.rmtree(path)
+            print(f"removed {label}")
+        else:
+            path.unlink()
+            print(f"removed {label}")
+    if dry_run:
+        print(f"clean (dry-run): {len(targets)} target(s)")
+    else:
+        print(f"clean: removed {len(targets)} target(s)")
+    return 0
+
+
+def cmd_trace(args) -> int:
+    run_args = argparse.Namespace(
+        file=args.file, input=args.input, script=args.script, max_steps=args.max_steps,
+        frame=None, trace=True, quiet=args.quiet,
+    )
+    return cmd_run(run_args)
+
+
+_APP_TEMPLATE = """// Native GENESIS application: {name}.
+use std;
+
+fn main() -> int {{
+    puts("Hello from {name}!\\n");
+    return 0;
+}}
+"""
+
+
+def cmd_new(args) -> int:
+    name = args.name
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name):
+        print("new error: app name must match [a-z][a-z0-9_]*", file=sys.stderr)
+        return 1
+    out = Path(args.output) if args.output else ROOT / "apps" / f"{name}.gen"
+    if out.exists() and not args.force:
+        print(f"new error: {out} already exists (use --force to overwrite)", file=sys.stderr)
+        return 1
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(_APP_TEMPLATE.format(name=name), encoding="utf-8")
+    except OSError as exc:
+        print(f"new error: {exc}", file=sys.stderr)
+        return 1
+    print(f"created {out}")
+    return 0
+
+
 def _doctor_checks() -> list[tuple[str, bool, str]]:
     checks: list[tuple[str, bool, str]] = []
     py_ok = sys.version_info >= (3, 10)
@@ -660,6 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--asm", action="store_true", help="print generated assembly")
     sp.add_argument("--emit-asm", help="write generated assembly to file")
     sp.add_argument("--quiet", action="store_true")
+    sp.add_argument("--timing", action="store_true", help="print elapsed compile time")
     sp.set_defaults(func=cmd_compile)
 
     sp = sub.add_parser("asm", help="assemble a .asm file to a GENO1 object")
@@ -702,6 +778,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--json")
     sp.set_defaults(func=cmd_profile)
 
+    sp = _add_subparser(sub, "trace", "run a GEX1 executable and print each instruction",
+                        "genesis trace build/apps/hello.gx")
+    sp.add_argument("file")
+    sp.add_argument("--input")
+    sp.add_argument("--script")
+    sp.add_argument("--max-steps", type=int, default=5_000_000)
+    sp.add_argument("--quiet", action="store_true")
+    sp.set_defaults(func=cmd_trace)
+
     sp = sub.add_parser("isa-doc", help="generate ISA reference from spec/isa.json")
     sp.add_argument("-o", "--output")
     sp.set_defaults(func=cmd_isa_doc)
@@ -727,6 +812,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--failfast", action="store_true", help="stop after the first test failure")
     sp.add_argument("--filter", help="only run tests whose full name contains this text")
     sp.set_defaults(func=cmd_test)
+
+    sp = _add_subparser(sub, "clean", "remove Python caches and generated temporary files",
+                        "genesis clean --dry-run")
+    sp.add_argument("--dry-run", action="store_true", help="list targets without removing them")
+    sp.set_defaults(func=cmd_clean)
+
+    sp = _add_subparser(sub, "new", "create a new source file from a template",
+                        "genesis new app demo --output apps/demo.gen")
+    sp.add_argument("kind", choices=["app"])
+    sp.add_argument("name")
+    sp.add_argument("--output", help="target path (default: apps/<name>.gen)")
+    sp.add_argument("--force", action="store_true", help="overwrite an existing file")
+    sp.set_defaults(func=cmd_new)
 
     sp = _add_subparser(sub, "doctor", "check the local toolchain and build artifacts",
                         "genesis doctor --json")
