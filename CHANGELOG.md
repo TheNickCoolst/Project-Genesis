@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: Variablen und Aliase)
+
+### Shell (`os/shell.gen`)
+- **Shell-Variablen `#12`:** `set <name> <value...>` legt eine Variable an oder
+  überschreibt sie, `unset <name>` löscht sie. `$NAME` wird vor dem Ausführen in
+  der Zeile ersetzt (auch mehrfach); unbekannte Variablen ergeben leer. Bis zu
+  8 Variablen, Name max. 15 Zeichen (Buchstaben, Ziffern, `_`), Wert max. 63 Zeichen.
+- **Aliase `#13`:** `alias <name>=<command>` definiert oder ersetzt ein Alias,
+  `alias` ohne Argument listet `name=command`, `unalias <name>` löscht es.
+  Argumente nach dem Alias werden angehängt; Aliase funktionieren auch in Pipes
+  und mit Umleitung. Bis zu 8 Aliase, Name max. 15, Wert max. 63 Zeichen.
+- **Schutz gegen Endlosschleifen:** maximale Expansionstiefe 8
+  (`alias: expansion too deep (cycle?)`) und maximale Zeilenlänge 127
+  (`alias: expanded line too long`, `expand: line too long`).
+- **Fehlermeldungen:** `set: invalid variable name`, `set: too many variables
+  (max 8)`, `set: value too long (max 63)`, `unset: not found: <name>`,
+  `alias: invalid name`, `alias: too many aliases (max 8)`,
+  `alias: value too long (max 63)`, `unalias: not found: <name>`, Usage-Texte.
+- `which` kennt `set`, `unset`, `alias`, `unalias`; Help-Texte ergänzt.
+
+### Tests
+- Neuer Boot-Test `test_shell_variables_and_aliases`: Setzen, Überschreiben,
+  Löschen, `$VAR`-Ersetzung, unbekannte Variablen, Wörter in Werten, alle
+  Fehlerfälle und Limits, Alias anlegen/auflisten/ausführen/löschen, Alias in
+  Pipe, Argumente, Selbst- und Gegenseitig-Zyklus, `fsck`.
+- Volle lokale Suite nach dieser Änderung: 184/184 grün in 276,8 s.
+- Kernel 240.568 B (Code 149.024, Daten 91.512); Image-SHA256
+  `4d4e4dd929d6f2aa15146a080f878ac689ff529c0d05f1ac66f09da506f32d42`.
+
 ## Unveröffentlicht — 21.12.2026 (Pfade: `.`/`..` und Schreiben in Unterverzeichnisse)
 
 ### Dateisystem (`os/fs.gen`)
