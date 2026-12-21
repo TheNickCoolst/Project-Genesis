@@ -363,6 +363,10 @@ fn shell_copy_error(code: int) {
         puts("source is not a file\n");
     } else if code == 0 - 3 {
         puts("file too large or unreadable\n");
+    } else if fs_path_err == 1 {
+        puts("destination directory not found\n");
+    } else if fs_path_err == 2 {
+        puts("destination name invalid\n");
     } else {
         puts("destination exists, disk full or root full\n");
     }
@@ -715,7 +719,7 @@ fn shell_dispatch() {
         puts("  cmd > <file>         redirect output to a file (replaces it)\n");
         puts("  cmd >> <file>        redirect output to a file (appends)\n");
         puts("  cmd1 | cmd2          pipe output into grep, wc, head, tail, sort, uniq or cat\n");
-        puts("  ls [path]            list a directory\n");
+        puts("  ls [path]            list a directory (paths support . and ..)\n");
         puts("  cat <file>...        print one or more text files\n");
         puts("  wc <file>...         count chars, words, lines and bytes\n");
         puts("  head <file> [lines]  print the first lines (default 5)\n");
@@ -727,11 +731,11 @@ fn shell_dispatch() {
         puts("  sleep <ticks>        busy-wait for timer ticks\n");
         puts("  write <file> <text>  create a text file\n");
         puts("  touch <file>...      create empty files\n");
-        puts("  cp <src> <dst>       copy a root file\n");
-        puts("  mv <src> <dst>       move a root file\n");
+        puts("  cp <src> <dst>       copy a file (nested paths allowed)\n");
+        puts("  mv <src> <dst>       move a file (nested paths allowed)\n");
         puts("  edit <file>          line editor (finish with '.')\n");
         puts("  rm <file>            delete a file or empty directory\n");
-        puts("  mkdir <name>         create a root directory\n");
+        puts("  mkdir <name>         create a directory (nested paths allowed)\n");
         puts("  stat <path>          show inode information\n");
         puts("  run <file.gx>        load and run a GEX1 program (user mode)\n");
         puts("  spawn <file.gx>      start a background process\n");
@@ -1186,7 +1190,13 @@ fn shell_dispatch() {
         let mut n: int = join_args_to(2, as_ptr(raw(addr(text_buf))), TEXT_WORDS_MAX);
         let mut ino: int = fs_write_text(arg_ptr(1), as_ptr(raw(addr(text_buf))), n + 1);
         if ino == 0 {
-            puts("write: failed (name exists as directory, disk full or root full)\n");
+            if fs_path_err == 1 {
+                puts("write: directory not found\n");
+            } else if fs_path_err == 2 {
+                puts("write: invalid file name\n");
+            } else {
+                puts("write: failed (name exists as directory, disk full or root full)\n");
+            }
         } else {
             puts("wrote ");
             print_int((n + 1) * 4);
@@ -1205,7 +1215,13 @@ fn shell_dispatch() {
         while a < arg_count {
             let mut r: int = fs_create_file(arg_ptr(a), as_ptr(raw(addr(text_buf))), 0);
             if r == 0 {
-                puts("touch: file exists or failed\n");
+                if fs_path_err == 1 {
+                    puts("touch: directory not found\n");
+                } else if fs_path_err == 2 {
+                    puts("touch: invalid file name\n");
+                } else {
+                    puts("touch: file exists or failed\n");
+                }
             } else {
                 puts("created ");
                 puts(arg_ptr(a));
@@ -1278,6 +1294,10 @@ fn shell_dispatch() {
                 println();
             } else if r == 0 - 2 {
                 puts("rm: directory is not empty\n");
+            } else if fs_path_err == 1 {
+                puts("rm: directory not found\n");
+            } else if fs_path_err == 2 {
+                puts("rm: invalid path\n");
             } else {
                 puts("rm: file not found\n");
             }
@@ -1292,7 +1312,13 @@ fn shell_dispatch() {
         }
         let mut ino: int = fs_mkdir(arg_ptr(1));
         if ino == 0 {
-            puts("mkdir: failed\n");
+            if fs_path_err == 1 {
+                puts("mkdir: directory not found\n");
+            } else if fs_path_err == 2 {
+                puts("mkdir: invalid directory name\n");
+            } else {
+                puts("mkdir: failed\n");
+            }
         } else {
             puts("created directory inode ");
             print_int(ino);

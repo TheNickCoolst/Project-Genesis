@@ -433,6 +433,144 @@ class TestBootIntegration(unittest.TestCase):
         for gone in ("words.txt", "empty.txt", "sorted.txt", "many.txt"):
             self.assertNotIn(gone, names)
 
+    def test_shell_nested_paths_and_dotdot(self):
+        script = (
+            "mkdir docs\n"
+            "write docs/a.txt hello nested\n"
+            "cat docs/a.txt\n"
+            "wc docs/a.txt\n"
+            "stat docs/a.txt\n"
+            "ls docs\n"
+            "mkdir docs/sub\n"
+            "write docs/sub/deep.txt deep value\n"
+            "cat docs/sub/deep.txt\n"
+            "cat ./docs/a.txt\n"
+            "cat docs/./sub/deep.txt\n"
+            "cat docs/sub/../a.txt\n"
+            "cat docs/../docs/a.txt\n"
+            "cat ../docs/a.txt\n"
+            "cat /docs/a.txt\n"
+            "ls docs/..\n"
+            "ls docs/.\n"
+            "ls ../..\n"
+            "write missing/a.txt x\n"
+            "touch missing/b.txt\n"
+            "mkdir missing/sub\n"
+            "cat missing/a.txt\n"
+            "ls missing\n"
+            "write root.txt top\n"
+            "cat root.txt/x\n"
+            "write root.txt/x y\n"
+            "rm ..\n"
+            "rm docs/..\n"
+            "rm docs/.\n"
+            "mkdir ..\n"
+            "write ../root2.txt root escaped\n"
+            "cat ../root2.txt\n"
+            "cp docs/a.txt docs/copy.txt\n"
+            "mv docs/copy.txt docs/sub/moved.txt\n"
+            "cat docs/sub/moved.txt\n"
+            "rm docs/sub/moved.txt\n"
+            "rm docs\n"
+            "mkdir docs/sub/../newdir\n"
+            "ls docs\n"
+            "write docs/newdir/x.txt nested new\n"
+            "cat docs/newdir/x.txt\n"
+            "rm docs/sub/deep.txt\n"
+            "rm docs/a.txt\n"
+            "rm docs/newdir/x.txt\n"
+            "rm docs/sub\n"
+            "rm docs/newdir\n"
+            "rm docs\n"
+            "rm root.txt root2.txt\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        self.assertIn("created directory inode", body_of("mkdir docs"))
+        self.assertEqual(body_of("write docs/a.txt hello nested"),
+                         "wrote 52 bytes to docs/a.txt\n")
+        self.assertEqual(body_of("cat docs/a.txt"), "hello nested")
+        self.assertEqual(body_of("wc docs/a.txt"),
+                         "docs/a.txt 12 chars 2 words 0 lines 52 bytes\n")
+        stat_body = body_of("stat docs/a.txt")
+        self.assertIn("kind     file", stat_body)
+        self.assertIn("size     52", stat_body)
+        self.assertIn("ino  kind  size  name", body_of("ls docs"))
+        self.assertIn("a.txt", body_of("ls docs"))
+        self.assertEqual(body_of("write docs/sub/deep.txt deep value"),
+                         "wrote 44 bytes to docs/sub/deep.txt\n")
+        self.assertEqual(body_of("cat docs/sub/deep.txt"), "deep value")
+        self.assertEqual(body_of("cat ./docs/a.txt"), "hello nested")
+        self.assertEqual(body_of("cat docs/./sub/deep.txt"), "deep value")
+        self.assertEqual(body_of("cat docs/sub/../a.txt"), "hello nested")
+        self.assertEqual(body_of("cat docs/../docs/a.txt"), "hello nested")
+        self.assertEqual(body_of("cat ../docs/a.txt"), "hello nested")
+        self.assertEqual(body_of("cat /docs/a.txt"), "hello nested")
+        root_ls = body_of("ls docs/..")
+        self.assertIn("docs/", root_ls)
+        self.assertIn("hello.txt", root_ls)
+        self.assertIn("a.txt", body_of("ls docs/."))
+        self.assertIn("hello.txt", body_of("ls ../.."))
+        self.assertEqual(body_of("write missing/a.txt x"), "write: directory not found\n")
+        self.assertEqual(body_of("touch missing/b.txt"), "touch: directory not found\n")
+        self.assertEqual(body_of("mkdir missing/sub"), "mkdir: directory not found\n")
+        self.assertEqual(body_of("cat missing/a.txt"), "cat: cannot read file\n")
+        self.assertEqual(body_of("ls missing"), "ls: not found\n")
+        self.assertEqual(body_of("write root.txt top"), "wrote 16 bytes to root.txt\n")
+        self.assertEqual(body_of("cat root.txt/x"), "cat: cannot read file\n")
+        self.assertEqual(body_of("write root.txt/x y"), "write: directory not found\n")
+        self.assertEqual(body_of("rm .."), "rm: invalid path\n")
+        self.assertEqual(body_of("rm docs/.."), "rm: invalid path\n")
+        self.assertEqual(body_of("rm docs/."), "rm: invalid path\n")
+        self.assertEqual(body_of("mkdir .."), "mkdir: invalid directory name\n")
+        self.assertEqual(body_of("write ../root2.txt root escaped"),
+                         "wrote 52 bytes to ../root2.txt\n")
+        self.assertEqual(body_of("cat ../root2.txt"), "root escaped")
+        self.assertEqual(body_of("cp docs/a.txt docs/copy.txt"),
+                         "copied docs/a.txt to docs/copy.txt\n")
+        self.assertEqual(body_of("mv docs/copy.txt docs/sub/moved.txt"),
+                         "moved docs/copy.txt to docs/sub/moved.txt\n")
+        self.assertEqual(body_of("cat docs/sub/moved.txt"), "hello nested")
+        self.assertEqual(body_of("rm docs/sub/moved.txt"),
+                         "removed docs/sub/moved.txt\n")
+        self.assertEqual(body_of("rm docs"), "rm: directory is not empty\n")
+        self.assertIn("created directory inode",
+                      body_of("mkdir docs/sub/../newdir"))
+        docs_ls = body_of("ls docs", 1)
+        self.assertIn("sub/", docs_ls)
+        self.assertIn("newdir/", docs_ls)
+        self.assertIn("a.txt", docs_ls)
+        self.assertEqual(body_of("write docs/newdir/x.txt nested new"),
+                         "wrote 44 bytes to docs/newdir/x.txt\n")
+        self.assertEqual(body_of("cat docs/newdir/x.txt"), "nested new")
+        for removed in ("docs/sub/deep.txt", "docs/a.txt", "docs/newdir/x.txt",
+                        "docs/sub", "docs/newdir", "docs"):
+            occurrence = 1 if removed == "docs" else 0
+            self.assertEqual(body_of("rm " + removed, occurrence),
+                             "removed " + removed + "\n")
+        self.assertEqual(body_of("rm root.txt root2.txt"),
+                         "removed root.txt\nremoved root2.txt\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {entry["name"] for entry in fs.list_dir()}
+        for gone in ("docs", "root.txt", "root2.txt"):
+            self.assertNotIn(gone, names)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

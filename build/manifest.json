@@ -2,11 +2,11 @@
   "opt_level": 1,
   "artifacts": {
     "kernel.gex": {
-      "bytes": 210640,
-      "code": 129660,
-      "data": 80944,
+      "bytes": 216592,
+      "code": 134032,
+      "data": 82528,
       "entry": "0x00010000",
-      "fnv1a": "0x84cc1b56"
+      "fnv1a": "0xb7232ea0"
     },
     "apps/hello.gx": {
       "bytes": 19504,
@@ -82,7 +82,7 @@
     },
     "genesis.img": {
       "bytes": 1310720,
-      "sha256": "7cdea5de1282ee69368ffe08a35fe2210b236031d180dc02c8c94cd5a3d03e9c",
+      "sha256": "d769d88734c07121bfd8b646fcaffd9a2bf2cb47fa91af0b4b864613a7f29d0e",
       "fs_lba": 512,
       "fs_blocks": 2048,
       "block_size": 512,
