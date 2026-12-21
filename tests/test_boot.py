@@ -1,6 +1,7 @@
 """End-to-end boot, kernel, shell, app, persistence and GUI tests."""
 from __future__ import annotations
 
+import hashlib
 import re
 import struct
 import unittest
@@ -31,6 +32,24 @@ def disk_with_apps(apps: dict[str, bytes]) -> bytes:
 
 
 class TestBootIntegration(unittest.TestCase):
+    def test_boot_output_and_cycles_stay_deterministic(self):
+        expected = {
+            "exit\n": (1_905_910, 596,
+                       "2e556495c81b71d760f52a25153323da2dee821707e6cd9860aac40e63f78a34"),
+            "run fib.gx\nexit\n": (2_385_768, 833,
+                             "609d2b8b6308c4471e97425caf4080f0a23e22bf34e8a867300bb1e252e78bcb"),
+        }
+        for script, (cycles, out_len, out_sha) in expected.items():
+            with self.subTest(script=script):
+                m = boot(script)
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, 0)
+                self.assertEqual(m.cycles, cycles)
+                self.assertEqual(m.retired, cycles)
+                output = bytes(m.output)
+                self.assertEqual(len(output), out_len)
+                self.assertEqual(hashlib.sha256(output).hexdigest(), out_sha)
+
     def test_boot_shell_commands_persistence_and_fsck(self):
         script = (
             "echo boot-ok\n"

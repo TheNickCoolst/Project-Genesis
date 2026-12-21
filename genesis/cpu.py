@@ -678,42 +678,14 @@ class Machine:
             return not self.halted
         ram = self.ram
         ram_size = self.ram_size
-        fast_phys = -1
-        if not (pc & 3):
-            if not (status & 1):
-                if pc + 4 <= ram_size:
-                    fast_phys = pc
-            elif MMIO_BASE <= pc < MMIO_BASE + 0x100000:
-                pass  # user MMIO fetch trap via the slow path
-            elif FB_BASE <= pc and pc + 4 <= FB_BASE + FB_BYTES:
-                pass  # fetch fault via the slow path
-            else:
-                size = csr[CSR_USIZE]
-                if size == 0:
-                    if pc + 4 <= ram_size:
-                        fast_phys = pc
-                else:
-                    base = csr[CSR_UBASE]
-                    if (pc >= USER_VIRTUAL_BASE
-                            and pc + 4 <= USER_VIRTUAL_BASE + size
-                            and base + size <= ram_size):
-                        phys = base + (pc - USER_VIRTUAL_BASE)
-                        if phys + 4 <= ram_size:
-                            fast_phys = phys
-        try:
-            if fast_phys >= 0:
-                word = _unpack_from("<I", ram, fast_phys)[0]
-            else:
-                word = self._fetch(pc)
-        except Trap as trap:
-            self._enter_trap(pc, trap.cause, trap.message)
-            return not self.halted
-        self.pc = (pc + 4) & MASK32
-        self.cycles += 1
-        entry = None
-        if fast_phys >= 0:
+        if not (status & 1) and not (pc & 3) and pc + 4 <= ram_size:
+            # Kernel-mode fast path for the boot-dominant instructions.  The
+            # general path below keeps all user-mode/MMIO/trap semantics.
+            word = _unpack_from("<I", ram, pc)[0]
+            self.pc = (pc + 4) & MASK32
+            self.cycles += 1
             icache = self._icode
-            entry = icache.get(fast_phys)
+            entry = icache.get(pc)
             if entry is None or entry[0] != word:
                 op = (word >> 24) & 0xFF
                 rd = (word >> 20) & 0xF
@@ -724,11 +696,163 @@ class Machine:
                          isa.s20(word & 0xFFFFF))
                 if len(icache) >= _ICODE_LIMIT:
                     icache.clear()
-                icache[fast_phys] = entry
-        try:
-            self._execute(word, pc, entry)
-        except Trap as trap:
-            self._enter_trap(pc, trap.cause, trap.message)
+                icache[pc] = entry
+            try:
+                _, op, rd, rs1, rs2, imm16, imm16u, imm20 = entry
+                regs = self.regs
+                pc4 = (pc + 4) & MASK32
+                if op == 0x28:  # addi
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a + imm16) & MASK32
+                elif op == 0x48:  # jal
+                    if rd and rd != 15:
+                        regs[rd] = pc4
+                    self.pc = (pc + imm20 * 4) & MASK32
+                elif op == 0x40:  # beq
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if a == b:
+                        self.pc = (pc + imm16 * 4) & MASK32
+                elif op == 0x19:  # xor
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = a ^ b
+                elif op == 0x12:  # mul
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a * b) & MASK32
+                elif op == 0x22:  # lbu
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    addr = (a + imm16) & MASK32
+                    val = ram[addr] if addr < ram_size else self.read_u8(addr)
+                    if rd and rd != 15:
+                        regs[rd] = val
+                elif op == 0x20:  # lw
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    addr = (a + imm16) & MASK32
+                    if (addr & 3) == 0 and addr + 4 <= ram_size:
+                        val = _unpack_from("<I", ram, addr)[0]
+                    else:
+                        val = self.read_u32(addr)
+                    if rd and rd != 15:
+                        regs[rd] = val
+                elif op == 0x27:  # sw
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    addr = (a + imm16) & MASK32
+                    val = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    if (addr & 3) == 0 and addr + 4 <= ram_size:
+                        _pack_into("<I", ram, addr, val)
+                        if icache:
+                            icache.pop(addr & ~3, None)
+                    else:
+                        self.write_u32(addr, val)
+                elif op == 0x03:  # movi
+                    if rd and rd != 15:
+                        regs[rd] = imm16 & MASK32
+                elif op == 0x10:  # add
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a + b) & MASK32
+                elif op == 0x04:  # movhi
+                    if rd and rd != 15:
+                        regs[rd] = (imm16u << 16) & MASK32
+                elif op == 0x2B:  # ori
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = a | imm16u
+                elif op == 0x2D:  # shli
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a << (imm16u & 31)) & MASK32
+                elif op == 0x44:  # bltu
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if a < b:
+                        self.pc = (pc + imm16 * 4) & MASK32
+                elif op == 0x02:  # mov
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = a
+                elif op == 0x43:  # bge
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    sa = a - 0x100000000 if a & SIGN32 else a
+                    sb = b - 0x100000000 if b & SIGN32 else b
+                    if sa >= sb:
+                        self.pc = (pc + imm16 * 4) & MASK32
+                elif op == 0x1F:  # sltu
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = 1 if a < b else 0
+                elif op == 0x49:  # jalr
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    target = (a + imm16) & MASK32 & ~3
+                    if rd and rd != 15:
+                        regs[rd] = pc4
+                    self.pc = target
+                elif op == 0x41:  # bne
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if a != b:
+                        self.pc = (pc + imm16 * 4) & MASK32
+                else:
+                    self._execute(word, pc, entry)
+            except Trap as trap:
+                self._enter_trap(pc, trap.cause, trap.message)
+        else:
+            fast_phys = -1
+            if not (pc & 3):
+                if MMIO_BASE <= pc < MMIO_BASE + 0x100000:
+                    pass  # user MMIO fetch trap via the slow path
+                elif FB_BASE <= pc and pc + 4 <= FB_BASE + FB_BYTES:
+                    pass  # fetch fault via the slow path
+                else:
+                    size = csr[CSR_USIZE]
+                    if size == 0:
+                        if pc + 4 <= ram_size:
+                            fast_phys = pc
+                    else:
+                        base = csr[CSR_UBASE]
+                        if (pc >= USER_VIRTUAL_BASE
+                                and pc + 4 <= USER_VIRTUAL_BASE + size
+                                and base + size <= ram_size):
+                            phys = base + (pc - USER_VIRTUAL_BASE)
+                            if phys + 4 <= ram_size:
+                                fast_phys = phys
+            try:
+                if fast_phys >= 0:
+                    word = _unpack_from("<I", ram, fast_phys)[0]
+                else:
+                    word = self._fetch(pc)
+            except Trap as trap:
+                self._enter_trap(pc, trap.cause, trap.message)
+                return not self.halted
+            self.pc = (pc + 4) & MASK32
+            self.cycles += 1
+            entry = None
+            if fast_phys >= 0:
+                icache = self._icode
+                entry = icache.get(fast_phys)
+                if entry is None or entry[0] != word:
+                    op = (word >> 24) & 0xFF
+                    rd = (word >> 20) & 0xF
+                    rs1 = (word >> 16) & 0xF
+                    rs2 = (word >> 12) & 0xF
+                    imm16u = word & 0xFFFF
+                    entry = (word, op, rd, rs1, rs2, isa.s16(imm16u), imm16u,
+                             isa.s20(word & 0xFFFFF))
+                    if len(icache) >= _ICODE_LIMIT:
+                        icache.clear()
+                    icache[fast_phys] = entry
+            try:
+                self._execute(word, pc, entry)
+            except Trap as trap:
+                self._enter_trap(pc, trap.cause, trap.message)
         self.regs[0] = 0
         self.retired += 1
         if self.trace:
