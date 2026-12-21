@@ -829,6 +829,47 @@ fn fs_write_text(name: ptr, text: ptr, words: int) -> int {
     return fs_create_text(name, text, words);
 }
 
+// Show data block usage from the superblock geometry and free bitmap.
+fn fs_df() {
+    let mut m: int = fs_mount();
+    if m != 0 {
+        puts("df: filesystem not mounted (code ");
+        print_int(m);
+        puts(")\n");
+        return;
+    }
+    let mut block_size: int = secbuf[2];
+    let mut total_blocks: int = secbuf[3];
+    let mut data_blocks: int = total_blocks - DATA_START;
+    if data_blocks <= 0 || data_blocks > FS_BLOCKS {
+        puts("df: invalid superblock\n");
+        return;
+    }
+    if bm_load() != 0 {
+        puts("df: I/O error\n");
+        return;
+    }
+    let mut used: int = 0;
+    let mut b: int = DATA_START;
+    while b < total_blocks {
+        if bm_test(b) {
+            used += 1;
+        }
+        b += 1;
+    }
+    let mut free_blocks: int = data_blocks - used;
+    puts("filesystem  data_blocks  used  free  block_bytes\n");
+    puts("GFS1        ");
+    print_int(data_blocks);
+    puts("  ");
+    print_int(used);
+    puts("  ");
+    print_int(free_blocks);
+    puts("  ");
+    print_int(block_size);
+    println();
+}
+
 fn fs_list(path: ptr) {
     let mut ino: int = fs_resolve(path);
     if ino == 0 {

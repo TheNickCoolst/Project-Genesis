@@ -134,6 +134,30 @@ class TestGFSImage(unittest.TestCase):
         self.assertEqual(img.fsck(quiet=True), 0)
         self.assertEqual(len(img.read_file("big")), 1_000_000)
 
+    def test_bitmap_block_accounting(self):
+        img = GFSImage()
+
+        def used_blocks():
+            count = 0
+            for block in range(DATA_START, FS_BLOCKS):
+                bit = block - DATA_START
+                if img.data[BITMAP_OFFSET + bit // 8] & (1 << (bit % 8)):
+                    count += 1
+            return count
+
+        base = used_blocks()
+        img.add_file("a", b"x" * 512)
+        # First entry allocates the root directory block plus one file block.
+        self.assertEqual(used_blocks(), base + 2)
+        img.add_file("b", b"y" * 1025)
+        self.assertEqual(used_blocks(), base + 5)
+        img.delete("a")
+        self.assertEqual(used_blocks(), base + 4)
+        img.delete("b")
+        # The root directory block stays allocated after deleting both files.
+        self.assertEqual(used_blocks(), base + 1)
+        self.assertEqual(img.fsck(quiet=True), 0)
+
     def test_multiblock_files_and_content_integrity(self):
         img = GFSImage()
         for size in (1, 511, 512, 513, 1024, 4097):

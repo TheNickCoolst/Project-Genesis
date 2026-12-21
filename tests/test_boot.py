@@ -1037,6 +1037,65 @@ class TestBootIntegration(unittest.TestCase):
         fs2 = extract_fs(bytes(m.disk))
         self.assertEqual(fs2.fsck(quiet=True), 0)
 
+    def test_shell_df_blocks_and_recovery_error(self):
+        script = (
+            "df\n"
+            "df | grep GFS1\n"
+            "df | head 1\n"
+            "df extra\n"
+            "seq 2 3 > a.txt\n"
+            "df\n"
+            "write df.txt hello world\n"
+            "df\n"
+            "touch empty.txt\n"
+            "df\n"
+            "mkdir d\n"
+            "df\n"
+            "rmdir d\n"
+            "df\n"
+            "rm a.txt df.txt empty.txt\n"
+            "df\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        header = "filesystem  data_blocks  used  free  block_bytes\n"
+
+        def df_body(used):
+            return header + f"GFS1        2032  {used}  {2032 - used}  512\n"
+
+        self.assertEqual(body_of("df"), df_body(398))
+        self.assertEqual(body_of("df | grep GFS1"), "GFS1        2032  398  1634  512\n")
+        self.assertEqual(body_of("df | head 1"), header)
+        self.assertEqual(body_of("df extra"), "usage: df\n")
+        self.assertEqual(body_of("df", 1), df_body(399))
+        self.assertEqual(body_of("df", 2), df_body(400))
+        self.assertEqual(body_of("df", 3), df_body(400))
+        self.assertEqual(body_of("df", 4), df_body(400))
+        self.assertEqual(body_of("df", 5), df_body(400))
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fsck_blocks = int(re.search(r"blocks=(\d+)", body_of("fsck")).group(1))
+        self.assertEqual(fsck_blocks, 398)
+        self.assertEqual(body_of("df", 6), df_body(fsck_blocks))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {entry["name"] for entry in fs.list_dir()}
+        for gone in ("a.txt", "df.txt", "empty.txt", "d"):
+            self.assertNotIn(gone, names)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))
@@ -1133,11 +1192,12 @@ class TestBootIntegration(unittest.TestCase):
         disk = bytearray(load_disk())
         fs_off = 512 * 512
         disk[fs_off] ^= 0xFF  # GFS magic broken
-        m = boot("echo alive\nexit\n", disk=bytes(disk), max_steps=3_000_000)
+        m = boot("df\necho alive\nexit\n", disk=bytes(disk), max_steps=3_000_000)
         out = m.output_text()
         self.assertEqual(m.exit_code, 0, msg=out[-500:])
         self.assertIn("filesystem mount failed with code 2", out)
         self.assertIn("recovery mode", out)
+        self.assertIn("df: filesystem not mounted (code 2)", out)
         self.assertIn("alive", out)
 
     def test_boot_snapshot_resume_matches_uninterrupted_run(self):
