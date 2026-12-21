@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+from functools import partial
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import time
 import unittest
@@ -106,6 +108,33 @@ class RecordingResult(unittest.TextTestResult):
         self._record(test, "unexpected_success")
 
 
+class TimeoutRecordingResult(RecordingResult):
+    """Recording result that raises TimeoutError when one test runs too long."""
+
+    def __init__(self, *args, timeout: float = 0.0, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.timeout = timeout
+        self._alarm_handler = None
+        self._alarm_active = False
+
+    def startTest(self, test):
+        super().startTest(test)
+        if self.timeout > 0 and hasattr(signal, "setitimer"):
+            def _raise_timeout(signum, frame):
+                raise TimeoutError(f"test timed out after {self.timeout:g}s")
+            self._alarm_handler = signal.signal(signal.SIGALRM, _raise_timeout)
+            signal.setitimer(signal.ITIMER_REAL, self.timeout)
+            self._alarm_active = True
+
+    def stopTest(self, test):
+        if self._alarm_active and hasattr(signal, "setitimer"):
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            if self._alarm_handler is not None:
+                signal.signal(signal.SIGALRM, self._alarm_handler)
+            self._alarm_active = False
+        super().stopTest(test)
+
+
 def iter_tests(suite):
     """Yield every TestCase in a (possibly nested) unittest suite."""
     for item in suite:
@@ -148,7 +177,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-build", action="store_true", help="do not rebuild stale disk image")
     parser.add_argument("--list", action="store_true", help="list discovered tests and exit")
     parser.add_argument("--failfast", action="store_true", help="stop after the first failure")
+    parser.add_argument("--timeout", type=float, default=0.0,
+                        help="timeout in seconds per test (0 = no timeout)")
     args = parser.parse_args(argv)
+    if args.timeout < 0:
+        print("test-runner: --timeout must not be negative", file=sys.stderr)
+        return 2
 
     # Must be set before discovery: tests.helpers.FAST is read at import time.
     if args.fast:
@@ -183,7 +217,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[test-runner] build failed: {exc}", file=sys.stderr)
             return 1
 
-    runner = unittest.TextTestRunner(verbosity=2, failfast=args.failfast, resultclass=RecordingResult)
+    resultclass = (partial(TimeoutRecordingResult, timeout=args.timeout)
+                   if args.timeout > 0 else RecordingResult)
+    runner = unittest.TextTestRunner(verbosity=2, failfast=args.failfast, resultclass=resultclass)
     result: RecordingResult = runner.run(suite)
     duration = round(time.perf_counter() - started, 3)
 

@@ -4,8 +4,10 @@ from __future__ import annotations
 import contextlib
 import io
 from pathlib import Path
+from functools import partial
 import subprocess
 import sys
+import time
 import unittest
 
 from tools import test_runner
@@ -41,6 +43,21 @@ class TestTestRunner(unittest.TestCase):
         self.assertEqual((extra_summary["total"], extra_summary["passed"], extra_summary["failed"],
                           extra_summary["errors"], extra_summary["skipped"],
                           extra_summary["expected_failures"]), (6, 1, 2, 1, 1, 1))
+
+    def test_per_test_timeout_marks_error_and_clears_alarm(self):
+        class SlowSample(unittest.TestCase):
+            def test_slow(self):
+                time.sleep(0.5)
+
+        buf = io.StringIO()
+        runner = unittest.TextTestRunner(
+            stream=buf, verbosity=0,
+            resultclass=partial(test_runner.TimeoutRecordingResult, timeout=0.05))
+        result = runner.run(unittest.TestSuite([SlowSample("test_slow")]))
+        self.assertFalse(result.wasSuccessful())
+        self.assertEqual(len(result.records), 1)
+        self.assertEqual(result.records[0]["status"], "error")
+        self.assertIn("timed out", result.records[0]["detail"])
 
     def test_list_discovers_without_running(self):
         # A failing subtest must still produce a failed JSON record for its parent test.

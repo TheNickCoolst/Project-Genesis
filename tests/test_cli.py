@@ -262,7 +262,7 @@ class TestCLI(unittest.TestCase):
         self.assertIn("1 passed", r.stdout)
         self.assertIn("1 total", r.stdout)
         r = cli("test", "--no-build", "--pattern", "test_runner.py",
-                "--filter", "test_list", "--list")
+                "--filter", "test_list", "--list", "--timeout", "5")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(),
                          "test_runner.TestTestRunner.test_list_discovers_without_running")
@@ -364,11 +364,29 @@ class TestCLI(unittest.TestCase):
             "genesis boot build/genesis.img --input",
             "genesis compile apps/fib.gen --opt 3 --backend ir",
             "genesis fsck build/genesis.img",
+            "genesis doctor --json",
+            "genesis trace build/apps/hello.gx",
+            "genesis new app demo --output apps/demo.gen",
             "genesis test --json build/test_results.json",
         ):
             self.assertIn(example, r.stdout)
-        for command in ("build", "boot", "run", "compile", "fsck", "test"):
+        for command in ("build", "boot", "run", "compile", "fsck", "test",
+                        "doctor", "trace", "new", "clean", "stats"):
             self.assertIn(command, r.stdout)
+        for command, example in (
+            ("run", "genesis run build/apps/hello.gx"),
+            ("asm", "genesis asm prog.asm -o prog.geno"),
+            ("link", "genesis link prog.geno -o prog.gex"),
+            ("disasm", "genesis disasm build/apps/hello.gx --count 8"),
+            ("info", "genesis info build/apps/hello.gx --json"),
+            ("debug", "genesis debug build/apps/hello.gx"),
+            ("profile", "genesis profile build/apps/hello.gx --json build/profile.json"),
+            ("isa-doc", "genesis isa-doc -o build/isa_reference.md"),
+        ):
+            h = cli(command, "--help")
+            self.assertEqual(h.returncode, 0, (command, h.stderr))
+            self.assertIn("examples:", h.stdout, command)
+            self.assertIn(example, h.stdout, command)
 
     def test_disasm_start_and_count_range(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -430,7 +448,7 @@ class TestCLI(unittest.TestCase):
             self.assertNotIn("mkfs_args", r.stdout)
             r = cli("test", "--help")
             self.assertEqual(r.returncode, 0, r.stderr)
-            for flag in ("--no-build", "--list", "--failfast", "--filter"):
+            for flag in ("--no-build", "--list", "--failfast", "--filter", "--timeout"):
                 self.assertIn(flag, r.stdout)
             r = cli("test", "--list", "--pattern", "test_cli.py")
             self.assertEqual(r.returncode, 0, r.stderr)
