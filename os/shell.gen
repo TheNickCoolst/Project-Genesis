@@ -385,6 +385,22 @@ fn shell_copy_error(code: int) {
     }
 }
 
+fn shell_rename_error(code: int) {
+    if code == 0 - 1 {
+        puts("source not found\n");
+    } else if code == 0 - 2 {
+        puts("destination exists\n");
+    } else if code == 0 - 3 {
+        puts("invalid destination name\n");
+    } else if code == 0 - 4 {
+        puts("destination directory not found\n");
+    } else if code == 0 - 5 {
+        puts("cannot move a directory into itself\n");
+    } else {
+        puts("cannot update destination\n");
+    }
+}
+
 fn shell_is_builtin(name: ptr) -> bool {
     if str_eq(name, "help") { return true; }
     if str_eq(name, "exit") { return true; }
@@ -408,6 +424,8 @@ fn shell_is_builtin(name: ptr) -> bool {
     if str_eq(name, "touch") { return true; }
     if str_eq(name, "cp") { return true; }
     if str_eq(name, "mv") { return true; }
+    if str_eq(name, "rename") { return true; }
+    if str_eq(name, "rmdir") { return true; }
     if str_eq(name, "edit") { return true; }
     if str_eq(name, "rm") { return true; }
     if str_eq(name, "mkdir") { return true; }
@@ -937,7 +955,7 @@ fn shell_dispatch() {
         puts("  unset <name>         remove a shell variable\n");
         puts("  alias <name>=<cmd>   define an alias (alias alone lists them)\n");
         puts("  unalias <name>       remove an alias\n");
-        puts("  which <cmd>          show whether cmd is a shell builtin\n");
+        puts("  which <cmd>          show command kind: alias, shell builtin or program\n");
         puts("  cmd > <file>         redirect output to a file (replaces it)\n");
         puts("  cmd >> <file>        redirect output to a file (appends)\n");
         puts("  cmd1 | cmd2          pipe output into grep, wc, head, tail, sort, uniq or cat\n");
@@ -954,9 +972,11 @@ fn shell_dispatch() {
         puts("  write <file> <text>  create a text file\n");
         puts("  touch <file>...      create empty files\n");
         puts("  cp <src> <dst>       copy a file (nested paths allowed)\n");
-        puts("  mv <src> <dst>       move a file (nested paths allowed)\n");
+        puts("  mv <src> <dst>       move a file or directory (nested paths allowed)\n");
+        puts("  rename <src> <dst>   move a file or directory by inode\n");
         puts("  edit <file>          line editor (finish with '.')\n");
         puts("  rm <file>            delete a file or empty directory\n");
+        puts("  rmdir <dir>          delete an empty directory only\n");
         puts("  mkdir <name>         create a directory (nested paths allowed)\n");
         puts("  stat <path>          show inode information\n");
         puts("  run <file.gx>        load and run a GEX1 program (user mode)\n");
@@ -1204,9 +1224,15 @@ fn shell_dispatch() {
             usage("which <command>");
             return;
         }
-        if shell_is_builtin(arg_ptr(1)) {
+        if shell_alias_index(arg_ptr(1)) >= 0 {
+            puts(arg_ptr(1));
+            puts(": alias\n");
+        } else if shell_is_builtin(arg_ptr(1)) {
             puts(arg_ptr(1));
             puts(": shell builtin\n");
+        } else if fs_resolve(arg_ptr(1)) != 0 && inode_read(fs_resolve(arg_ptr(1))) == 1 {
+            puts(arg_ptr(1));
+            puts(": program\n");
         } else {
             puts("which: not found: ");
             puts(arg_ptr(1));
@@ -1698,15 +1724,10 @@ fn shell_dispatch() {
             usage("mv <src> <dst>");
             return;
         }
-        let mut r: int = shell_copy_file(arg_ptr(1), arg_ptr(2));
+        let mut r: int = fs_rename(arg_ptr(1), arg_ptr(2));
         if r < 0 {
             puts("mv: ");
-            shell_copy_error(r);
-            return;
-        }
-        let mut d: int = fs_delete(arg_ptr(1));
-        if d != 0 {
-            puts("mv: copied but could not remove source\n");
+            shell_rename_error(r);
             return;
         }
         puts("moved ");
@@ -1714,6 +1735,51 @@ fn shell_dispatch() {
         puts(" to ");
         puts(arg_ptr(2));
         println();
+        return;
+    }
+    if cmd_is("rename") {
+        if arg_count < 3 {
+            usage("rename <src> <dst>");
+            return;
+        }
+        let mut r: int = fs_rename(arg_ptr(1), arg_ptr(2));
+        if r < 0 {
+            puts("rename: ");
+            shell_rename_error(r);
+            return;
+        }
+        puts("renamed ");
+        puts(arg_ptr(1));
+        puts(" to ");
+        puts(arg_ptr(2));
+        println();
+        return;
+    }
+    if cmd_is("rmdir") {
+        if arg_count < 2 {
+            usage("rmdir <directory>...");
+            return;
+        }
+        let mut a: int = 1;
+        while a < arg_count {
+            let mut r: int = fs_rmdir(arg_ptr(a));
+            if r == 0 {
+                puts("removed directory ");
+                puts(arg_ptr(a));
+                println();
+            } else if r == 0 - 2 {
+                puts("rmdir: directory is not empty\n");
+            } else if r == 0 - 3 {
+                puts("rmdir: not a directory\n");
+            } else if fs_path_err == 1 {
+                puts("rmdir: directory not found\n");
+            } else if fs_path_err == 2 {
+                puts("rmdir: invalid path\n");
+            } else {
+                puts("rmdir: not found\n");
+            }
+            a += 1;
+        }
         return;
     }
     if cmd_is("edit") {
