@@ -349,6 +349,90 @@ class TestBootIntegration(unittest.TestCase):
         for gone in ("a.txt", "out.txt", "big.txt"):
             self.assertNotIn(gone, names)
 
+    def test_shell_sort_and_uniq(self):
+        many_lines = "".join(f"l{i:02d}\n" for i in range(66))
+        script = (
+            "edit words.txt\n"
+            "delta\n"
+            "alpha\n"
+            "charlie\n"
+            "alpha\n"
+            "bravo\n"
+            "charlie\n"
+            "charlie\n"
+            ".\n"
+            "sort words.txt\n"
+            "cat words.txt | sort\n"
+            "cat words.txt | sort | uniq\n"
+            "sort words.txt | uniq | wc\n"
+            "uniq words.txt\n"
+            "echo zeta | sort\n"
+            "echo solo | uniq\n"
+            "touch empty.txt\n"
+            "sort empty.txt\n"
+            "uniq empty.txt\n"
+            "cat empty.txt | sort\n"
+            "sort missing.txt\n"
+            "uniq missing.txt\n"
+            "sort\n"
+            "uniq\n"
+            "cat words.txt | sort > sorted.txt\n"
+            "cat sorted.txt\n"
+            "rm sorted.txt empty.txt\n"
+            "edit many.txt\n"
+            + many_lines +
+            ".\n"
+            "sort many.txt\n"
+            "uniq many.txt\n"
+            "cat many.txt | sort\n"
+            "rm many.txt words.txt\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        sorted_lines = "alpha\nalpha\nbravo\ncharlie\ncharlie\ncharlie\ndelta\n"
+        uniq_sorted = "alpha\nbravo\ncharlie\ndelta\n"
+        self.assertEqual(body_of("sort words.txt"), sorted_lines)
+        self.assertEqual(body_of("cat words.txt | sort"), sorted_lines)
+        self.assertEqual(body_of("cat words.txt | sort | uniq"), uniq_sorted)
+        self.assertEqual(body_of("sort words.txt | uniq | wc"),
+                         "stdin 26 chars 4 words 4 lines 108 bytes\n")
+        self.assertEqual(body_of("uniq words.txt"),
+                         "delta\nalpha\ncharlie\nalpha\nbravo\ncharlie\n")
+        self.assertEqual(body_of("echo zeta | sort"), "zeta\n")
+        self.assertEqual(body_of("echo solo | uniq"), "solo\n")
+        self.assertEqual(body_of("sort empty.txt"), "")
+        self.assertEqual(body_of("uniq empty.txt"), "")
+        self.assertEqual(body_of("cat empty.txt | sort"), "")
+        self.assertEqual(body_of("sort missing.txt"), "sort: cannot read file\n")
+        self.assertEqual(body_of("uniq missing.txt"), "uniq: cannot read file\n")
+        self.assertEqual(body_of("sort"), "usage: sort [file]\n")
+        self.assertEqual(body_of("uniq"), "usage: uniq [file]\n")
+        self.assertEqual(body_of("cat words.txt | sort > sorted.txt"), "")
+        self.assertEqual(body_of("cat sorted.txt"), sorted_lines)
+        self.assertEqual(body_of("sort many.txt"), "sort: too many lines (max 64)\n")
+        self.assertEqual(body_of("uniq many.txt"), "uniq: too many lines (max 64)\n")
+        self.assertEqual(body_of("cat many.txt | sort"), "sort: too many lines (max 64)\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {entry["name"] for entry in fs.list_dir()}
+        for gone in ("words.txt", "empty.txt", "sorted.txt", "many.txt"):
+            self.assertNotIn(gone, names)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

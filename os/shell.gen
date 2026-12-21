@@ -5,6 +5,7 @@ use "fs.gen";
 const SHELL_LINE_MAX: int = 128;
 const TEXT_WORDS_MAX: int = 2048;
 const FBUF_WORDS: int = 2304;
+const MAX_TEXT_LINES: int = 64;
 
 var line: [int; 128];
 var tokens: [int; 128];
@@ -17,6 +18,8 @@ var redir_buf: [int; 2048];
 var pipe_buf: [int; 2048];
 var pipe_count: int = 0;
 var pipe_active: bool = false;
+var line_starts: [int; 64];
+var line_ends: [int; 64];
 var hist_lines: [int; 640];
 var hist_count: int = 0;
 
@@ -376,6 +379,8 @@ fn shell_is_builtin(name: ptr) -> bool {
     if str_eq(name, "head") { return true; }
     if str_eq(name, "tail") { return true; }
     if str_eq(name, "grep") { return true; }
+    if str_eq(name, "sort") { return true; }
+    if str_eq(name, "uniq") { return true; }
     if str_eq(name, "calc") { return true; }
     if str_eq(name, "sleep") { return true; }
     if str_eq(name, "write") { return true; }
@@ -427,6 +432,81 @@ fn shell_load_input(file: ptr) -> int {
         return shell_load_stdin_to_fbuf();
     }
     return fs_load_path(file, raw(addr(fbuf)), FBUF_WORDS * 4 - 512);
+}
+
+// Split fbuf input into line ranges. Returns line count, or -1 over MAX_TEXT_LINES.
+fn shell_split_lines(size: int) -> int {
+    let mut base: int = raw(addr(fbuf));
+    let mut words: int = size / 4;
+    let mut total: int = 0;
+    while total < words && read32(base + total * 4) != 0 {
+        total += 1;
+    }
+    let mut count: int = 0;
+    let mut start: int = 0;
+    let mut li: int = 0;
+    while li <= total {
+        let mut at_end: bool = li == total;
+        let mut is_nl: bool = false;
+        if !at_end {
+            if read32(base + li * 4) == 10 {
+                is_nl = true;
+            }
+        }
+        if at_end || is_nl {
+            if at_end && start == li {
+                break;
+            }
+            if count >= MAX_TEXT_LINES {
+                return 0 - 1;
+            }
+            line_starts[count] = start;
+            line_ends[count] = li;
+            count += 1;
+            start = li + 1;
+        }
+        li += 1;
+    }
+    return count;
+}
+
+fn shell_line_cmp(s1: int, e1: int, s2: int, e2: int) -> int {
+    let mut base: int = raw(addr(fbuf));
+    let mut i: int = s1;
+    let mut j: int = s2;
+    while i < e1 && j < e2 {
+        let mut a: int = read32(base + i * 4);
+        let mut b: int = read32(base + j * 4);
+        if a < b {
+            return 0 - 1;
+        }
+        if a > b {
+            return 1;
+        }
+        i += 1;
+        j += 1;
+    }
+    if i < e1 {
+        return 1;
+    }
+    if j < e2 {
+        return 0 - 1;
+    }
+    return 0;
+}
+
+fn shell_print_lines(n: int) {
+    let mut base: int = raw(addr(fbuf));
+    let mut i: int = 0;
+    while i < n {
+        let mut k: int = line_starts[i];
+        while k < line_ends[i] {
+            putc(read32(base + k * 4));
+            k += 1;
+        }
+        println();
+        i += 1;
+    }
 }
 
 fn shell_wc_print(name: ptr, size: int) {
@@ -634,13 +714,15 @@ fn shell_dispatch() {
         puts("  which <cmd>          show whether cmd is a shell builtin\n");
         puts("  cmd > <file>         redirect output to a file (replaces it)\n");
         puts("  cmd >> <file>        redirect output to a file (appends)\n");
-        puts("  cmd1 | cmd2          pipe output into grep, wc, head, tail or cat\n");
+        puts("  cmd1 | cmd2          pipe output into grep, wc, head, tail, sort, uniq or cat\n");
         puts("  ls [path]            list a directory\n");
         puts("  cat <file>...        print one or more text files\n");
         puts("  wc <file>...         count chars, words, lines and bytes\n");
         puts("  head <file> [lines]  print the first lines (default 5)\n");
         puts("  tail <file> [lines]  print the last lines (default 5)\n");
         puts("  grep [-n|-c|-v] <text> <file>  print lines that contain text (-v: without)\n");
+        puts("  sort [file]          sort lines (also from pipe)\n");
+        puts("  uniq [file]          remove adjacent duplicate lines (also from pipe)\n");
         puts("  calc <a> <op> <b>    integer arithmetic (+ - * / %)\n");
         puts("  sleep <ticks>        busy-wait for timer ticks\n");
         puts("  write <file> <text>  create a text file\n");
@@ -971,6 +1053,77 @@ fn shell_dispatch() {
             println();
         } else if hits == 0 {
             puts("grep: no match\n");
+        }
+        return;
+    }
+    if cmd_is("sort") {
+        let mut size: int = 0 - 1;
+        if arg_count >= 2 {
+            size = shell_load_input(arg_ptr(1));
+        } else if pipe_active {
+            size = shell_load_stdin_to_fbuf();
+        } else {
+            usage("sort [file]");
+            return;
+        }
+        if size < 0 {
+            puts("sort: cannot read file\n");
+            return;
+        }
+        let mut n: int = shell_split_lines(size);
+        if n < 0 {
+            puts("sort: too many lines (max 64)\n");
+            return;
+        }
+        let mut i: int = 1;
+        while i < n {
+            let mut s: int = line_starts[i];
+            let mut e: int = line_ends[i];
+            let mut j: int = i;
+            while j > 0 && shell_line_cmp(line_starts[j - 1], line_ends[j - 1], s, e) > 0 {
+                line_starts[j] = line_starts[j - 1];
+                line_ends[j] = line_ends[j - 1];
+                j = j - 1;
+            }
+            line_starts[j] = s;
+            line_ends[j] = e;
+            i += 1;
+        }
+        shell_print_lines(n);
+        return;
+    }
+    if cmd_is("uniq") {
+        let mut size: int = 0 - 1;
+        if arg_count >= 2 {
+            size = shell_load_input(arg_ptr(1));
+        } else if pipe_active {
+            size = shell_load_stdin_to_fbuf();
+        } else {
+            usage("uniq [file]");
+            return;
+        }
+        if size < 0 {
+            puts("uniq: cannot read file\n");
+            return;
+        }
+        let mut n: int = shell_split_lines(size);
+        if n < 0 {
+            puts("uniq: too many lines (max 64)\n");
+            return;
+        }
+        let mut base: int = raw(addr(fbuf));
+        let mut i: int = 0;
+        while i < n {
+            if i == 0 || shell_line_cmp(line_starts[i - 1], line_ends[i - 1],
+                                       line_starts[i], line_ends[i]) != 0 {
+                let mut k: int = line_starts[i];
+                while k < line_ends[i] {
+                    putc(read32(base + k * 4));
+                    k += 1;
+                }
+                println();
+            }
+            i += 1;
         }
         return;
     }
