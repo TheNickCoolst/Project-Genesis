@@ -18,10 +18,12 @@
   fehlausgerichtetem PC ab.
 - Danach deckt `test_debug.py` allein `genesis/debug.py` zu 77,5 % (155/200 Zeilen)
   ab, vorher 64,5 % (129/200).
-- Doku-Zahlen per `tools/sync_doc_counts.py` auf 223 Tests nachgezogen (Debugger-
-  Modul 6 → 10). Emulator-/Kernel-Code unverändert; Standard-Image-SHA256
+- Nach Integration von PR #38 (`tests/test_isa_properties.py`, 11 ISA-Property-Tests)
+  Doku-Zahlen per `tools/sync_doc_counts.py` auf 234 Tests nachgezogen (ISA-Gruppe
+  18 + 11 = 29, Debugger-Modul 6 → 10); das Skript bündelt `test_isa_properties.py`
+  in der ISA-Zahl. Emulator-/Kernel-Code unverändert; Standard-Image-SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
-- Volle lokale Suite: **223/223 grün in 118,7 s**; `tools/sync_doc_counts.py` hat
+- Volle lokale Suite: **234/234 grün in 121,1 s**; `tools/sync_doc_counts.py` hat
   die Lauf-Metadaten danach automatisch aktualisiert.
 
 ## Unveröffentlicht — 21.12.2026 (TD-14: Coverage-Werkzeug)
