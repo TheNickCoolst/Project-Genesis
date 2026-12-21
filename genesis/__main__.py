@@ -455,7 +455,19 @@ def cmd_mkfs(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="genesis", description="GENESIS virtual computer ecosystem")
+    p = argparse.ArgumentParser(
+        prog="genesis",
+        description="GENESIS virtual computer ecosystem",
+        epilog=(
+            "examples:\n"
+            "  genesis build --opt 1\n"
+            "  genesis boot build/genesis.img --input 'run fib.gx\\nexit\\n'\n"
+            "  genesis compile apps/fib.gen --opt 3 --backend ir\n"
+            "  genesis fsck build/genesis.img\n"
+            "  genesis test --json build/test_results.json\n"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.add_argument("--version", action="version", version=f"GENESIS {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 

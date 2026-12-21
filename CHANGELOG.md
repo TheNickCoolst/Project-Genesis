@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-25: Hilfe-Beispiele in `genesis --help`)
+
+### CLI und Tests
+- `genesis --help` zeigt jetzt einen `examples:`-Block mit konkreten Befehlen für
+  `build`, `boot`, `compile`, `fsck` und `test` (Argparse-Epilog im CLI-Modul, kein
+  Kern-Code geändert).
+- Neuer Test `test_help_shows_usage_examples` in `tests/test_cli.py` prüft die
+  Beispiele und die Unterbefehlsliste in `genesis --help`.
+- Doku-Zahlen auf 209 Tests nachgezogen (`README.md`, `TEST_RESULTS.md`,
+  `PROJECT_STATE.md`, `FINAL_REPORT.md`, Modul CLIs 9 → 10, Lauf-Metadaten vom
+  21.12.2026); `TECHNICAL_DEBT.md` TD-25 aktualisiert (offen: Beispiele je
+  Unterbefehl, einheitliche Fehlermeldungen).
+- Volle lokale Suite: **209/209 grün in 104,2 s** (Testausführung 100,9 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
 ## Unveröffentlicht — 21.12.2026 (TD-20: PROJECT_STATE und FINAL_REPORT im Guard)
 
 ### Tests und Dokumentation
