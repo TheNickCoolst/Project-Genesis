@@ -8,16 +8,16 @@ maschinenlesbar gespeichert in `build/test_results.json`.
 
 | Kennzahl | Wert |
 |---|---|
-| Tests gesamt | **223** |
-| bestanden | **223** |
+| Tests gesamt | **234** |
+| bestanden | **234** |
 | fehlgeschlagen | 0 |
 | Fehler (Exceptions) | 0 |
 | übersprungen | 0 |
-| Dauer | 118,700 s (Host-Wandzeit) |
+| Dauer | 121,148 s (Host-Wandzeit) |
 | Modus | vollständig (GUI/3D-Tests eingeschlossen) |
 | Build-Image beim Lauf | 1.310.720 Byte, SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32` |
 | Kernel | 243.448 Byte (Code 153.564, Daten 89.848), Entry `0x00010000` |
-| Zeitstempel | `2026-12-21T10:14:03.266584+00:00` |
+| Zeitstempel | `2026-12-21T10:17:30.405778+00:00` |
 
 Fast-Lauf: `python3 -m genesis test --fast --json build/test_results_fast.json`
 überspringt die beiden GUI/3D-Tests (`--fast` setzt `GENESIS_FAST_TESTS=1` vor der
@@ -46,7 +46,7 @@ vorige neue Test `test_user_file_syscalls_heap_and_error_codes` (Dateisyscalls/`
 Heap) bleibt enthalten.
 
 Ziel aus Abschnitt 33 waren mindestens 1.000 substanzielle Tests „sofern das Budget dies
-erlaubt“. Die 223 Tests sind echt und nicht redundant aufgebläht; die 1.000er-Marke ist
+erlaubt“. Die 234 Tests sind echt und nicht redundant aufgebläht; die 1.000er-Marke ist
 **nicht erreicht** und wird nicht als erreicht dargestellt.
 
 ## Aufschlüsselung nach Modul
@@ -56,6 +56,7 @@ Laufzeiten sind Summen der Einzeltests aus `build/test_results.json` (volle Suit
 | Modul | Tests | Laufzeit (Summe) | Inhalt |
 |---|---:|---:|---|
 | `tests/test_isa.py` | 18 | 0,003 s | Spezifikationsvalidierung, Encode/Decode/Roundtrip, Feldgrenzen, ungültige Opcodes, Branches/JAL, CSRs |
+| `tests/test_isa_properties.py` | 11 | 0,004 s | Deterministische Eigenschaftstests: Encode/Decode-Roundtrip, ALU-/Branch-/Load-Store-/System-Fälle, Disassembler |
 | `tests/test_cpu.py` | **50** | 1,587 s | ALU, Division/Modulo inkl. Extremfälle, Shifts, Vergleiche, Branches/Jumps/Calls, Loads/Stores/Alignment, Atomics, MMIO (Konsole, Timer, RNG, Block, GFX), Traps/CSRs, Step-Limit, Snapshots; **neu (20.12.2026):** User-Fensterübersetzung und -grenzen (unterer/oberer Rand, Kernel-RAM, MMIO, User-FB), CSR-/Instruktionsprivilegien, Kontext-Save/-Restore mit `KSP`, Timer-IRQ nur mit `STATUS.IE` und `TIMECMP`, Timer-Uhrbasis im nicht-deterministischen Modus (gesicherte Modus-Bits) |
 | `tests/test_toolchain.py` | 20 | 0,102 s | Direktiven, Makros/Include, Pseudos, Relokationen, Mehrdatei-Link, Linkerfehler, GENO/GEX-Roundtrips, Korruptionsfälle, Loader-Grenzen, Disassembler, Fuzzing (GENO/GEX) |
 | `tests/test_lang.py` | **48** | 15,548 s | Arithmetik/Präzedenz, Kurzschluss, Schleifen, Rekursion, 8-Arg-ABI, Arrays/Globals, Bounds-Traps, Zeiger-Builtins, Stdlib, Optimierung O0–O3 differentiell, 18+ Diagnosefälle, Parameter-Immutabilität, Fuzzing, IR-Backend/CFG/Liveness/Regalloc, 9 feste Feature-Quellen + 24 generierte Programme differentiell O1-Stack vs. O2-IR, Registerdruck-/Call-Clobber-Spills (inkl. Schleifen-Regression Exit 103), Traps, Apps `fib`/`sort`, alle 8 Apps mit IR, Kernel-Boot mit IR; IR-Optimierer (O3), Compound-Ops, 12 Stdlib-Helfer; **neu:** `test_system_builtins_across_backends` (Stack/O2/O3: `csrw`/`csrr`, `fnptr`, `call_ptr`, 5-Argument-`syscall`-Shuffle `a7`/`a0..a3`, CSR-Konstantenvalidierung, Fehlerfälle) |
@@ -64,7 +65,7 @@ Laufzeiten sind Summen der Einzeltests aus `build/test_results.json` (volle Suit
 | `tests/test_boot.py` | **33** | 3 neue Tests (~8,5 s, ~18 s, ~18 s) | Boot+Shell+Persistenz+fsck, `touch`/`cp`/`mv`/mehrfaches `cat`, Gast-Verzeichnis-Löschen, App-Suite, Bootloader-Fehler (3), Recovery-Shell, Snapshot-Resume, Host-App-Trampolin, Desktop-GUI, 3D-Demo; **neu (20.12.2026):** `test_user_isolation_fault_recovery_and_syscall_abi` (MMIO-/Kernel-RAM-/Illegal-Opcode-Faults nur für die App, Shell bleibt intakt, Syscall-ABI `-1`/`-2`/`-3`/gültiges `WRITE`/`GETPID`/`EXIT`), `test_round_robin_timer_preemption_and_process_table` (zwei User-Apps mit getrennten Globals, Timer-Präemption `ABAB…`, PCB `ps`, `sysinfo`-Zähler inkl. Faults), `test_user_yield_scheduling_and_per_pid_wait` (kooperatives `SYS_YIELD`, `wait PID`, Reap), `test_process_table_limits_seven_user_slots` (7 User-Slots, 8. `spawn` → `process table full`), `test_slot_reuse_zeroes_previous_process_memory` (PID-/Slot-Reuse nach normalem Exit: Restbytes im gesamten geprüften Slotbereich 0, `SCRATCH=0`, eigenes Global bleibt intakt) |
 | `tests/test_cli.py` | 20 | 10,998 s | Version/isa-doc, compile/run/info/Fehler, asm/link/disasm/run, debug/profile, `info`-Fälle, `compile --backend`, Linkerfehler ohne Traceback, fehlende Dateien, `profile --json`, Roh-`disasm`, `isa-doc -o`, `mkfs --help`, einheitliche Fehler (unbekannter Befehl, fehlendes Argument), `test --help/--list`, Manifest-Konsistenz, `bench --help --ir-opt` |
 | `tests/test_runner.py` | 3 | 0,002 s | `summarize_records` (Zähler/Schema/Flags, unexpected success als Fehlschlag, expected failures), fehlgeschlagene Subtests am Elternrecord, `--list` |
-| **Gesamt** | **223** | Summe nicht separat erfasst (Runner 118,700 s) | |
+| **Gesamt** | **234** | Summe nicht separat erfasst (Runner 121,148 s) | |
 
 ## Langsame Tests (Host-Wandzeit, voller Lauf 20.12.2026)
 

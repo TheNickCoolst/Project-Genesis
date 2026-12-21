@@ -58,7 +58,8 @@ def sync_readme(text, total, modules, meta, errors):
 
     text = sub(r"Automatisierte Tests \(\d+ Tests", f"Automatisierte Tests ({total} Tests")
     text = sub(r"(tests/\s+)\d+( unittest-Tests)", rf"\g<1>{total}\g<2>")
-    text = sub(r"\d+ ISA-Tests", f"{modules['test_isa']} ISA-Tests")
+    isa_total = modules.get("test_isa", 0) + modules.get("test_isa_properties", 0)
+    text = sub(r"\d+ ISA-Tests", f"{isa_total} ISA-Tests")
     text = sub(r"\d+ CPU/VM-Tests", f"{modules['test_cpu']} CPU/VM-Tests")
     text = sub(r"\d+ Compiler-Tests", f"{modules['test_lang']} Compiler-Tests")
     text = sub(r"\d+ FS-Tests", f"{modules['test_fs']} FS-Tests")
@@ -123,8 +124,9 @@ def sync_project_state(text, total, modules, meta, errors):
         r"- \*\*Tests gesamt \d+:\*\* ISA \d+, CPU \d+, Toolchain \d+, Sprache \d+, "
         r"FS \d+, Debugger \d+,\n  Boot \d+ .*?CLI \d+, Runner \d+\."
     )
+    isa_total = modules.get("test_isa", 0) + modules.get("test_isa_properties", 0)
     breakdown = (
-        f"- **Tests gesamt {total}:** ISA {modules['test_isa']}, CPU {modules['test_cpu']}, "
+        f"- **Tests gesamt {total}:** ISA {isa_total}, CPU {modules['test_cpu']}, "
         f"Toolchain {modules['test_toolchain']}, Sprache {modules['test_lang']}, "
         f"FS {modules['test_fs']}, Debugger {modules['test_debug']},\n"
         f"  Boot {modules['test_boot']} (u. a. Isolation/Fault-Recovery/Syscall-ABI, "
