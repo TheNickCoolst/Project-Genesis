@@ -9,9 +9,9 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32` (`opt_level 1`).
 - Kernel: 243.448 Byte (Code 153.564, Daten 89.848), Entry `0x00010000`.
 - Bootloader: 435 Byte (Limit 512). Apps: 8 (Inodes 6–13), Root: 12 Dateien, GFS1 fsck clean.
-- Tests: **208/208 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
-  106,614 s im vollständigen Lauf (`build/test_results.json`,
-  `2026-12-21T08:51:37.681432+00:00`).
+- Tests: **209/209 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
+  104,190 s im vollständigen Lauf (`build/test_results.json`,
+  `2026-12-21T08:59:50.166346+00:00`).
 - Fast-Lauf: überspringt die beiden GUI/3D-Tests (`--fast`; kein neuer Fast-Lauf
   erfasst, `build/test_results_fast.json` ist historisch).
 - Benchmarks (21.12.2026, `build/benchmarks_final_boot.json`, O1-Image `c11880e7…af32`):
@@ -57,13 +57,13 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
   (Syscall-Wrapper statt MMIO); Monitor-Stackzeile modusabhängig.
 - ISA-Spezifikation + Encoder/Decoder/Validierung/Doku-Generator (18 Tests; 11 CSRs,
   Exceptions 0–12).
-- CPU/VM mit MMIO, Traps, CSRs, Atomics, Snapshots, Determinismus (46 Tests, neu
+- CPU/VM mit MMIO, Traps, CSRs, Atomics, Snapshots, Determinismus (50 Tests, neu
   `TestUserModeContextAndTimer`: Kontext/KSP inkl. gesicherter Modus-Bits,
   Fenster/Grenzen/User-FB, CSR-/Instruktionsprivilegien, Timer-IRQ, Timer-Uhrbasis
   im nicht-deterministischen Modus).
 - Assembler, Disassembler, Linker, GENO1/GEX1, FNV-1a-32, Fuzzing (20 Tests).
 - Sprache Genesis + Compiler (Lexer→Parser→Sema→AST-Optimizer→Stack- oder
-  IR-Backend→ASM/Link), **40 Tests** inkl. neuer Builtins `syscall`, `csrr`, `csrw`,
+  IR-Backend→ASM/Link), **48 Tests** inkl. neuer Builtins `syscall`, `csrr`, `csrw`,
   `trap_return`, `fnptr` (5-Arg-Syscall-Shuffle, CSR-Konstanten, Stack/O2/O3).
   - IR/CFG/Registerallokation (18.12.2026): 3-Adress-IR mit CFG/Liveness, lineare
     Scan-Allokation auf `a0..a7,t0`, `t1,t2` Scratch, Stack-Spills; IR-Codegen mit
@@ -76,16 +76,16 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
     Apps `fib`/`sort`, Kernel-Boot mit IR und `call_ptr`.
 - Standardbibliothek `std`/`gfx`, 8 native Apps (`hello`, `calc`, `fib`, `guess`,
   `sort`, `monitor`, `desktop`, `shapes`); GUI-Demos mit PNG-Export.
-- Bootloader, Unikernel mit Recovery-Shell, GFS1 (Gast+Host, 20 FS-Tests inkl.
+- Bootloader, Unikernel mit Recovery-Shell, GFS1 (Gast+Host, 21 FS-Tests inkl.
   überlappender Extents/doppelter Namen/Inode-Referenzen), GUI-Framebuffer.
-- Debugger (4), Test-Runner (2; JSON, `--fast`, `--list`, `--no-build`, `--failfast`,
+- Debugger (6), Test-Runner (3; JSON, `--fast`, `--list`, `--no-build`, `--failfast`,
   Auto-Rebuild), Benchmark-Suite (`--ir-only`, `--ir-backend`, `--ir-opt {2,3}`).
-- CLI (9 Tests; 14 Unterbefehle), Datei-/Format-/Compile-/Link-/Fsck-Fehler ohne
+- CLI (10 Tests; 14 Unterbefehle), Datei-/Format-/Compile-/Link-/Fsck-Fehler ohne
   Traceback.
-- **Tests gesamt 208:** ISA 18, CPU 50, Toolchain 20, Sprache 48, FS 21, Debugger 6,
+- **Tests gesamt 209:** ISA 18, CPU 50, Toolchain 20, Sprache 48, FS 21, Debugger 6,
   Boot 33 (u. a. Isolation/Fault-Recovery/Syscall-ABI, Round-Robin-Timer-Präemption
   inkl. `sysinfo`-Faults, Yield/`wait PID`/Reap, 7-Slot-Grenze, Slot-Wiederverwendung
-  mit Nullung und `SCRATCH=0`), CLI 9, Runner 3.
+  mit Nullung und `SCRATCH=0`), CLI 10, Runner 3.
 - 30 Pflichtdokumente + Benutzer-/Entwicklerhandbuch + Projektzustand +
   `WORK_ITEMS_100.md` (100/100 Punkte erledigt); Doku am 20.12.2026 auf User-Mode/
   Scheduler/Review-Härtung/176 Tests synchronisiert; 20.12.2026 zweite Runde mit
@@ -188,7 +188,7 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
 
 ## Bekannte Fehler / Einschränkungen
 
-- Keine fehlschlagenden Tests (208/208 voll; Fast-Lauf überspringt die 2 GUI/3D-Tests); bekannte
+- Keine fehlschlagenden Tests (209/209 voll; Fast-Lauf überspringt die 2 GUI/3D-Tests); bekannte
   funktionale Grenzen (Details `LIMITATIONS.md`, `TECHNICAL_DEBT.md`, `ERRORS.md`):
   Gast-Verzeichnisoperationen nur auf Root-Ebene; Root im Boot-Image nach 16 Einträgen
   voll; keine MMU/Threads/IPC/Signale, kein Heap-`free`, nur 1 Writer/4 fds, Write-Open
@@ -214,7 +214,7 @@ Zeitlimits, IPC-Warteschlangen mit blockierendem Empfang, Signale/Kill und
 Scheduler-Benchmark sind umgesetzt und getestet (Syscalls 11–20, Boot-Tests
 `test_user_file_syscalls_heap_and_error_codes`,
 `test_scheduler_priorities_time_limits_and_mailbox_ipc` und
-`test_signals_blocking_ipc_and_heap_free`; Belege 208/208 in `build/test_results.json`,
+`test_signals_blocking_ipc_and_heap_free`; Belege 209/209 in `build/test_results.json`,
 Scheduler-Messung in `build/benchmarks.json` vom 22:58:03Z). Als Nächstes: Threads,
 MLFQ/Fairness, Signal-Handler, Heap-Koaleszenz/`realloc`; danach MMU/Paging mit
 Guard-Seiten/W^X; außerdem Schreiben in Unterverzeichnisse, mehrere Writer,

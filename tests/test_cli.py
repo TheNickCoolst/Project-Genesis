@@ -193,6 +193,21 @@ class TestCLI(unittest.TestCase):
             self.assertIn("link error", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_help_shows_usage_examples(self):
+        r = cli("--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("examples:", r.stdout)
+        for example in (
+            "genesis build --opt 1",
+            "genesis boot build/genesis.img --input",
+            "genesis compile apps/fib.gen --opt 3 --backend ir",
+            "genesis fsck build/genesis.img",
+            "genesis test --json build/test_results.json",
+        ):
+            self.assertIn(example, r.stdout)
+        for command in ("build", "boot", "run", "compile", "fsck", "test"):
+            self.assertIn(command, r.stdout)
+
     def test_cli_misc_outputs_and_test_flags(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "prog.gen"

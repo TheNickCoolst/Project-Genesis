@@ -27,7 +27,7 @@ python3 -m genesis boot build/genesis.img
 python3 -m genesis boot build/genesis.img \
   --input "run desktop.gx\nexit\n" --frame build/desktop.png
 
-# 4. Automatisierte Tests (208 Tests; --fast überspringt die langen GUI-Frames)
+# 4. Automatisierte Tests (209 Tests; --fast überspringt die langen GUI-Frames)
 python3 -m genesis test --json build/test_results.json
 
 # 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
@@ -71,10 +71,10 @@ python3 tools/mkfs.py --help
 | Komponente | Status | Beleg |
 |---|---|---|
 | GENESIS-ISA (62 Einträge, 32 Bit, 16 Register, 11 CSRs, 13 Exception-Codes) | implementiert, getestet | `spec/isa.json`, `genesis/isa.py`, 18 ISA-Tests |
-| CPU/VM (4 MiB RAM, MMIO, Traps, CSRs, Atomics, Snapshots, User-Fenster, Kontext-Hardware, Timer-IRQ) | implementiert, getestet | `genesis/cpu.py`, 46 CPU/VM-Tests |
+| CPU/VM (4 MiB RAM, MMIO, Traps, CSRs, Atomics, Snapshots, User-Fenster, Kontext-Hardware, Timer-IRQ) | implementiert, getestet | `genesis/cpu.py`, 50 CPU/VM-Tests |
 | Assembler/Disassembler | implementiert, getestet | `genesis/asm.py`, `genesis/disasm.py` |
 | Linker + GENO1/GEX1-Formate | implementiert, getestet | `genesis/linker.py`, `genesis/formats.py` |
-| Sprache Genesis + Compiler (inkl. IR/CFG + lineare Regalloc ab O2, IR-Optimierer ab O3, System-Builtins) | implementiert (Kern), getestet | `genesis/lang/`, 40 Compiler-Tests |
+| Sprache Genesis + Compiler (inkl. IR/CFG + lineare Regalloc ab O2, IR-Optimierer ab O3, System-Builtins) | implementiert (Kern), getestet | `genesis/lang/`, 48 Compiler-Tests |
 | Standardbibliothek (`std`, `gfx`) | implementiert (Teilmenge), getestet | `lib/std.gen`, `lib/gfx.gen` |
 | Bootloader | implementiert, getestet inkl. Fehlerfälle | `os/boot.asm` (435 B), `tests/test_boot.py` |
 | Kernel (Unikernel mit User-Mode) + Recovery-Shell | implementiert, getestet | `os/kernel.gen`, `os/proc.gen`, `os/shell.gen` |
@@ -82,7 +82,7 @@ python3 tools/mkfs.py --help
 | IPC, Signale, Zeitlimits | implementiert, getestet (FIFO-Warteschlange mit 4 Nachrichten à 32 Wörtern pro Prozess, `SEND`/`RECV` nicht blockierend, `RECV_WAIT` blockierend; `KILL`/Shell `kill` mit Signalen 1..31, Exit `128+sig`; Shell-Limit in Timer-Quanten, Timeout mit Exit 124) | `os/proc.gen`, `os/shell.gen`, `lib/std.gen`, Boot-Tests |
 | Dateisyscalls + Heap | teilweise implementiert, getestet (`OPEN`/`READ`/`CLOSE`/`WRITE` auf Root-Wortdateien, 4 fds/Prozess, 1 Writer global; Heap `heap_alloc`/`heap_free` mit 8-Byte-Header, First-Fit-Frei-Liste und `SYS_BRK`-Wachstum, genullte Nutzdaten; kein `realloc`, kein Paging) | `os/proc.gen`, `lib/std.gen`, `ABI_SPECIFICATION.md`, Boot-Tests |
 | Speicherisolation | Base-and-Bound-Fenster 256 KiB/Slot, MMIO-Sperre, getrennte Stacks, privilegierte Instruktionen/CSRs, Slot-Nullung bei Wiederverwendung, `SCRATCH` beim Wechsel genullt; keine MMU/Paging | `genesis/cpu.py`, `tests/test_cpu.py`, Boot-Tests |
-| GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 20 FS-Tests |
+| GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 21 FS-Tests |
 | Shell (31 Befehle) + 8 native Apps im User-Modus | implementiert, getestet | `os/shell.gen`, `apps/` |
 | GUI/Framebuffer + Desktop-Demo + 3D-Demo | Demo implementiert, getestet | `lib/gfx.gen`, `apps/desktop.gen`, `apps/shapes.gen` |
 | Debugger, Profiler, Test-Runner, Benchmarks | implementiert, getestet | `genesis/debug.py`, `tools/test_runner.py`, `tools/bench.py` |
@@ -109,7 +109,7 @@ os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen au
 apps/               8 native Anwendungen in Genesis
 spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
 tools/              build.py, mkfs.py, test_runner.py, bench.py
-tests/              208 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+tests/              209 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
 build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
 ```
 
