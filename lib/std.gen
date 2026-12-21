@@ -204,12 +204,39 @@ fn heap_free(p: ptr) {
     heap_free_head = blk;
 }
 
+// Kernel-mode output capture used by the shell for '>' and '>>' redirection.
+var out_sink_addr: int = 0;
+var out_sink_pos: int = 0;
+var out_sink_max: int = 0;
+
+fn out_capture_start(dest_addr: int, max_words: int) {
+    out_sink_addr = dest_addr;
+    out_sink_pos = 0;
+    out_sink_max = max_words;
+}
+
+// Stop capture and return the number of characters emitted (may exceed max_words).
+fn out_capture_stop() -> int {
+    let mut n: int = out_sink_pos;
+    out_sink_addr = 0;
+    out_sink_pos = 0;
+    out_sink_max = 0;
+    return n;
+}
+
 fn putc(c: int) {
     if in_user_mode() {
         syscall(SYS_PUTC, c, 0, 0, 0);
-    } else {
-        write32(CONSOLE_TX, c);
+        return;
     }
+    if out_sink_addr != 0 {
+        if out_sink_pos < out_sink_max {
+            write32(out_sink_addr + out_sink_pos * 4, c);
+        }
+        out_sink_pos += 1;
+        return;
+    }
+    write32(CONSOLE_TX, c);
 }
 
 fn getc() -> int {

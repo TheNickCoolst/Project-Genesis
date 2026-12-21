@@ -1,5 +1,32 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: `which`, Umleitung `>` und `>>`)
+
+### Shell (`os/shell.gen`, `lib/std.gen`, `os/proc.gen`)
+- **`which <cmd>`:** zeigt, ob ein Befehl ein Shell-Builtin ist
+  (`<cmd>: shell builtin`), sonst `which: not found: <cmd>`; ohne Argument Usage.
+- **Umleitung `>` und `>>`:** `cmd > <file>` schreibt die Ausgabe des Befehls in
+  eine Datei und ersetzt sie; `cmd >> <file>` hängt an (legt die Datei bei Bedarf
+  an). Beide stehen als eigene Tokens hinter dem Befehl. Fehlt der Dateiname:
+  `redirect: missing file name`. Fehler beim Schreiben: `redirect: cannot write file`,
+  zu große Ausgabe (über 2047 Zeichen): `redirect: output too large`.
+- `lib/std.gen`: kernel-seitige Ausgabe-Umleitung (`out_capture_start`,
+  `out_capture_stop`); `putc` schreibt in den Puffer, wenn aktiv. Dadurch nutzen
+  alle Shell-Befehle und `run`-Ausgaben (`os/proc.gen` nutzt jetzt `putc`) die
+  Umleitung ohne eigene Kopien.
+- Help-Texte um `which`, `>` und `>>` erweitert.
+
+### Tests
+- Neuer Boot-Test `test_shell_which_and_redirection`: `which` (vorhanden, unbekannt,
+  Usage), `>`/`>>` (Anlegen, Anhängen, Ersetzen), Umleitung von `cat`, `grep`, `head`,
+  `ls`, Fehlerfall fehlender Dateiname, Fehlerausgabe in Datei, `fsck` sauber;
+  Dateiinhalte auf dem virtuellen Datenträger geprüft.
+- Volle lokale Suite vor dieser Änderung: 179/179 grün in 245,9 s.
+- Neuer Test einzeln: grün in 5,065 s. Die volle Suite lief nach dieser Änderung
+  nicht erneut lokal; CI prüft die Fast-Suite.
+- Kernel 190.464 B (Code 120.332, Daten 70.096); Image-SHA256
+  `f2cc8f75a408b1cd9382848f116642fa546d96d505f5a23899eda231ca662d2e`.
+
 ## Unveröffentlicht — 21.12.2026 (`grep -v`, autonome PR-Automatik)
 
 ### Shell (`os/shell.gen`)
