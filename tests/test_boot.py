@@ -697,6 +697,133 @@ class TestBootIntegration(unittest.TestCase):
         fs = extract_fs(bytes(m.disk))
         self.assertEqual(fs.fsck(quiet=True), 0)
 
+    def test_shell_which_kinds_rmdir_and_rename(self):
+        script = (
+            "mkdir src\n"
+            "mkdir dst\n"
+            "write src/a.txt hello data\n"
+            "stat src/a.txt\n"
+            "rename src/a.txt dst/b.txt\n"
+            "stat dst/b.txt\n"
+            "cat dst/b.txt\n"
+            "cat src/a.txt\n"
+            "ls src\n"
+            "ls dst\n"
+            "rename dst/b.txt dst/b.txt\n"
+            "rename missing.txt x.txt\n"
+            "rename dst/b.txt nodir/x.txt\n"
+            "rename dst/b.txt ..\n"
+            "mkdir dst/sub\n"
+            "mv dst/b.txt dst/sub/c.txt\n"
+            "stat dst/sub/c.txt\n"
+            "rename dst/sub cdir\n"
+            "ls cdir\n"
+            "rename cdir cdir/inner\n"
+            "rename cdir dst/back\n"
+            "cat dst/back/c.txt\n"
+            "stat cdir\n"
+            "rmdir dst/back/c.txt\n"
+            "rmdir dst/back\n"
+            "rmdir missing\n"
+            "rmdir nodir/x\n"
+            "rmdir ..\n"
+            "rmdir\n"
+            "rm dst/back/c.txt\n"
+            "rmdir dst/back\n"
+            "rmdir dst\n"
+            "rmdir src\n"
+            "which echo\n"
+            "which set\n"
+            "which rmdir\n"
+            "which rename\n"
+            "which hello.gx\n"
+            "which hello.txt\n"
+            "alias ll=ls\n"
+            "which ll\n"
+            "which nosuch\n"
+            "which\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        def inode_of(body):
+            for line in body.splitlines():
+                if line.startswith("inode"):
+                    return line.split()[-1]
+            return None
+
+        before_ino = inode_of(body_of("stat src/a.txt"))
+        after_ino = inode_of(body_of("stat dst/b.txt"))
+        self.assertIsNotNone(before_ino)
+        self.assertEqual(before_ino, after_ino)
+        self.assertEqual(body_of("rename src/a.txt dst/b.txt"),
+                         "renamed src/a.txt to dst/b.txt\n")
+        self.assertEqual(body_of("cat dst/b.txt"), "hello data")
+        self.assertEqual(body_of("cat src/a.txt"), "cat: cannot read file\n")
+        self.assertNotIn("a.txt", body_of("ls src"))
+        self.assertIn("b.txt", body_of("ls dst"))
+        self.assertEqual(body_of("rename dst/b.txt dst/b.txt"),
+                         "rename: destination exists\n")
+        self.assertEqual(body_of("rename missing.txt x.txt"),
+                         "rename: source not found\n")
+        self.assertEqual(body_of("rename dst/b.txt nodir/x.txt"),
+                         "rename: destination directory not found\n")
+        self.assertEqual(body_of("rename dst/b.txt .."),
+                         "rename: invalid destination name\n")
+        self.assertEqual(body_of("mv dst/b.txt dst/sub/c.txt"),
+                         "moved dst/b.txt to dst/sub/c.txt\n")
+        self.assertEqual(inode_of(body_of("stat dst/sub/c.txt")), before_ino)
+        self.assertEqual(body_of("rename dst/sub cdir"),
+                         "renamed dst/sub to cdir\n")
+        self.assertIn("c.txt", body_of("ls cdir"))
+        self.assertEqual(body_of("rename cdir cdir/inner"),
+                         "rename: cannot move a directory into itself\n")
+        self.assertEqual(body_of("rename cdir dst/back"),
+                         "renamed cdir to dst/back\n")
+        self.assertEqual(body_of("cat dst/back/c.txt"), "hello data")
+        self.assertEqual(body_of("stat cdir"), "stat: not found\n")
+        self.assertEqual(body_of("rmdir dst/back/c.txt"),
+                         "rmdir: not a directory\n")
+        self.assertEqual(body_of("rmdir dst/back"),
+                         "rmdir: directory is not empty\n")
+        self.assertEqual(body_of("rmdir missing"), "rmdir: not found\n")
+        self.assertEqual(body_of("rmdir nodir/x"),
+                         "rmdir: directory not found\n")
+        self.assertEqual(body_of("rmdir .."), "rmdir: invalid path\n")
+        self.assertEqual(body_of("rmdir"), "usage: rmdir <directory>...\n")
+        self.assertEqual(body_of("rmdir dst/back", 1),
+                         "removed directory dst/back\n", msg=out[-800:])
+        self.assertEqual(body_of("rmdir dst"), "removed directory dst\n")
+        self.assertEqual(body_of("rmdir src"), "removed directory src\n")
+        self.assertEqual(body_of("which echo"), "echo: shell builtin\n")
+        self.assertEqual(body_of("which set"), "set: shell builtin\n")
+        self.assertEqual(body_of("which rmdir"), "rmdir: shell builtin\n")
+        self.assertEqual(body_of("which rename"), "rename: shell builtin\n")
+        self.assertEqual(body_of("which hello.gx"), "hello.gx: program\n")
+        self.assertEqual(body_of("which hello.txt"), "hello.txt: program\n")
+        self.assertEqual(body_of("which ll"), "ll: alias\n")
+        self.assertEqual(body_of("which nosuch"), "which: not found: nosuch\n")
+        self.assertEqual(body_of("which"), "usage: which <command>\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {entry["name"] for entry in fs.list_dir()}
+        for gone in ("src", "dst", "cdir"):
+            self.assertNotIn(gone, names)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

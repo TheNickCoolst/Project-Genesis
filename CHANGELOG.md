@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: which-Arten, rmdir und echtes rename)
+
+### Shell und Dateisystem (`os/shell.gen`, `os/fs.gen`)
+- **`which` zeigt die Befehlsart `#14`:** `which <cmd>` meldet `alias`,
+  `shell builtin` oder `program` (vorhandene Datei, z. B. `hello.gx`).
+  Die neuen Befehle `set`, `unset`, `alias`, `unalias`, `rmdir` und `rename`
+  sind als Builtin bekannt.
+- **`rmdir` nur für leere Verzeichnisse `#24`:** neues `fs_rmdir` lehnt Dateien
+  (`rmdir: not a directory`) und volle Verzeichnisse (`rmdir: directory is not
+  empty`) ab. Ein leeres Verzeichnis wird entfernt (`removed directory <path>`).
+  Pfadfehler wie bei `rm`.
+- **`rename` als echter Umzug `#25`:** neues `fs_rename` verschiebt den
+  Verzeichniseintrag mit derselben Inode, auch über Verzeichnisse und für
+  Verzeichnisse. `mv` nutzt ebenfalls `fs_rename`. Fehler: `source not found`,
+  `destination exists`, `invalid destination name`, `destination directory not
+  found`, `cannot move a directory into itself`.
+- Help-Texte ergänzt.
+
+### Tests
+- Neuer Boot-Test `test_shell_which_kinds_rmdir_and_rename`: `which` für
+  Builtin, Alias, Programm und Unbekanntes, Cross-Dir-`rename` mit gleicher
+  Inode, Verzeichnis-Umzug,   Selbst-Umzug-Fehler, alle `rmdir`-Fälle inkl.
+  nicht-leerem Verzeichnis und Datei, `fsck`.
+- Volle lokale Suite nach dieser Änderung: 185/185 grün in 265,1 s.
+- Kernel 247.596 B (Code 153.864, Daten 93.692); Image-SHA256
+  `334db75e9459861de5dba7a2f22b0d0c6fd0debe1f07aab5b04995dd8d60a899`.
+
+
 ## Unveröffentlicht — 21.12.2026 (Shell: Variablen und Aliase)
 
 ### Shell (`os/shell.gen`)

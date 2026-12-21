@@ -31,6 +31,9 @@ var cur_inode: [int; 8];
 // Path helpers: fs_path_err = 1 missing/not a directory, 2 invalid name.
 var fs_path_err: int = 0;
 var split_leaf: [int; 32];
+// Parent chain from fs_split_parent: fs_chain[0] = root up to fs_chain[fs_chain_len - 1].
+var fs_chain: [int; 32];
+var fs_chain_len: int = 0;
 
 fn fs_super_checksum() -> int {
     let mut s: int = 0;
@@ -514,6 +517,12 @@ fn fs_split_parent(path: ptr) -> int {
                 split_leaf[k] = read32(comp_base + k * 4);
                 k += 1;
             }
+            let mut ci: int = 0;
+            while ci <= depth {
+                fs_chain[ci] = stack[ci];
+                ci += 1;
+            }
+            fs_chain_len = depth + 1;
             return cur;
         }
         if str_eq(as_ptr(comp_base), ".") {
@@ -714,6 +723,101 @@ fn fs_delete(name: ptr) -> int {
         cur_inode[k] = 0;
     }
     inode_write(ino);
+    return 0;
+}
+
+// Remove an empty directory at any path.
+// Returns 0, -1 not found, -2 not empty, -3 not a directory.
+fn fs_rmdir(name: ptr) -> int {
+    let mut parent: int = fs_split_parent(name);
+    if parent == 0 {
+        return 0 - 1;
+    }
+    let mut leaf: ptr = as_ptr(raw(addr(split_leaf)));
+    let mut ino: int = dir_find(parent, leaf);
+    if ino == 0 {
+        return 0 - 1;
+    }
+    let mut kind: int = inode_read(ino);
+    if kind < 0 {
+        return 0 - 1;
+    }
+    if kind != 2 {
+        return 0 - 3;
+    }
+    return fs_delete(name);
+}
+
+// Move a file or directory to a new path by reusing its inode.
+// Returns 0, -1 source not found, -2 destination exists, -3 invalid destination name,
+// -4 destination directory not found, -5 move a directory into itself,
+// -6 cannot update destination.
+fn fs_rename(src: ptr, dst: ptr) -> int {
+    let mut src_parent: int = fs_split_parent(src);
+    if src_parent == 0 {
+        return 0 - 1;
+    }
+    let mut src_leaf: [int; 32];
+    let mut slb: int = raw(addr(src_leaf));
+    let mut k: int = 0;
+    let mut w: int = split_leaf[k];
+    while k < 31 {
+        write32(slb + k * 4, w);
+        if w == 0 {
+            k = 31;
+        } else {
+            k += 1;
+            w = split_leaf[k];
+        }
+    }
+    let mut src_ino: int = dir_find(src_parent, as_ptr(slb));
+    if src_ino == 0 {
+        return 0 - 1;
+    }
+    let mut src_kind: int = inode_read(src_ino);
+    if src_kind < 1 {
+        return 0 - 1;
+    }
+    let mut dst_parent: int = fs_split_parent(dst);
+    if dst_parent == 0 {
+        if fs_path_err == 2 {
+            return 0 - 3;
+        }
+        return 0 - 4;
+    }
+    if src_kind == 2 {
+        let mut ci: int = 0;
+        while ci < fs_chain_len {
+            if fs_chain[ci] == src_ino {
+                return 0 - 5;
+            }
+            ci += 1;
+        }
+    }
+    let mut dst_leaf: [int; 32];
+    let mut dlb: int = raw(addr(dst_leaf));
+    k = 0;
+    w = split_leaf[k];
+    while k < 31 {
+        write32(dlb + k * 4, w);
+        if w == 0 {
+            k = 31;
+        } else {
+            k += 1;
+            w = split_leaf[k];
+        }
+    }
+    if dir_find(dst_parent, as_ptr(dlb)) != 0 {
+        return 0 - 2;
+    }
+    let mut removed: int = dir_remove(src_parent, as_ptr(slb));
+    if removed == 0 {
+        return 0 - 1;
+    }
+    if !dir_add(dst_parent, as_ptr(dlb), src_ino, src_kind) {
+        dir_add(src_parent, as_ptr(slb), src_ino, src_kind);
+        return 0 - 6;
+    }
     return 0;
 }
 
