@@ -28,6 +28,9 @@ class IROptStats:
     blocks_removed: int = 0
     jumps_threaded: int = 0
     cse_hits: int = 0
+    licm_hoisted: int = 0
+    global_propagated: int = 0
+    bounds_removed: int = 0
     inlined_calls: int = 0
     inlined_instructions: int = 0
     functions_removed: int = 0
@@ -185,6 +188,11 @@ def _fold_function(fn: IRFunction, stats: IROptStats) -> bool:
     for block in fn.blocks:
         out = []
         for instr in block.instrs:
+            if (isinstance(instr, BoundsCheck) and isinstance(instr.index, Imm)
+                    and instr.index.value < instr.length):
+                stats.bounds_removed += 1
+                changed = True
+                continue
             new_instr = _fold_instruction(instr, stats)
             if isinstance(new_instr, Copy) and isinstance(new_instr.src, int) and new_instr.src == new_instr.dst:
                 stats.identities += 1
@@ -304,6 +312,291 @@ def _propagate(fn: IRFunction, stats: IROptStats) -> bool:
             if rewritten:
                 stats.propagated += rewritten
                 changed = True
+    return changed
+
+
+def _kill_defs(mapping: dict[int, int | Imm], defs) -> None:
+    for reg in defs:
+        mapping.pop(reg, None)
+        for key in [k for k, value in mapping.items() if value == reg]:
+            del mapping[key]
+
+
+def _resolve_operand(op, mapping: dict[int, int | Imm]):
+    seen: set[int] = set()
+    while isinstance(op, int) and op in mapping and op not in seen:
+        seen.add(op)
+        op = mapping[op]
+    return op
+
+
+def _transfer_mapping(incoming: dict[int, int | Imm], block: BasicBlock) -> dict[int, int | Imm]:
+    mapping = dict(incoming)
+    for instr in block.instrs:
+        if isinstance(instr, Const):
+            _kill_defs(mapping, instr.defs())
+            mapping[instr.dst] = Imm(instr.value)
+        elif isinstance(instr, Copy):
+            src = _resolve_operand(instr.src, mapping)
+            _kill_defs(mapping, instr.defs())
+            if isinstance(src, Imm):
+                mapping[instr.dst] = Imm(src.value)
+            elif isinstance(src, int) and src != instr.dst:
+                mapping[instr.dst] = src
+        else:
+            _kill_defs(mapping, instr.defs())
+    return mapping
+
+
+def _reachable_and_dominators(fn: IRFunction) -> tuple[set[int], dict[int, set[int]]]:
+    compute_cfg(fn)
+    if not fn.blocks:
+        return set(), {}
+    by_id = {block.id: block for block in fn.blocks}
+    entry = fn.blocks[0].id
+    reachable: set[int] = set()
+    stack = [entry]
+    while stack:
+        bid = stack.pop()
+        if bid in reachable or bid not in by_id:
+            continue
+        reachable.add(bid)
+        term = by_id[bid].term
+        if term is not None:
+            for target in term.targets():
+                if target not in reachable:
+                    stack.append(target)
+    dom: dict[int, set[int]] = {entry: {entry}}
+    for block in fn.blocks:
+        if block.id in reachable:
+            dom.setdefault(block.id, set(reachable))
+    changed = True
+    while changed:
+        changed = False
+        for block in fn.blocks:
+            bid = block.id
+            if bid not in reachable or bid == entry:
+                continue
+            preds = [p for p in block.pred if p in reachable]
+            if not preds:
+                new_dom = set(reachable)
+            else:
+                inter = set(dom[preds[0]])
+                for pred in preds[1:]:
+                    inter &= dom[pred]
+                new_dom = inter | {bid}
+            if new_dom != dom[bid]:
+                dom[bid] = new_dom
+                changed = True
+    return reachable, dom
+
+
+def _global_propagate(fn: IRFunction, stats: IROptStats) -> bool:
+    """Must constant/copy propagation across basic blocks (forward dataflow)."""
+    if not fn.blocks:
+        return False
+    reachable, _ = _reachable_and_dominators(fn)
+    entry = fn.blocks[0].id
+    in_states: dict[int, dict[int, int | Imm]] = {entry: {}}
+    out_states: dict[int, dict[int, int | Imm]] = {}
+    max_iterations = len(fn.blocks) * 4 + 8
+    for _ in range(max_iterations):
+        changed = False
+        for block in fn.blocks:
+            bid = block.id
+            if bid not in reachable:
+                continue
+            if bid == entry:
+                new_in: dict[int, int | Imm] = {}
+            else:
+                pred_outs = [out_states[p] for p in block.pred
+                             if p in reachable and p in out_states]
+                if not pred_outs:
+                    continue
+                new_in = dict(pred_outs[0])
+                for state in pred_outs[1:]:
+                    for key in list(new_in):
+                        if key not in state or state[key] != new_in[key]:
+                            del new_in[key]
+            if bid in in_states and in_states[bid] == new_in and bid in out_states:
+                continue
+            in_states[bid] = new_in
+            new_out = _transfer_mapping(new_in, block)
+            if out_states.get(bid) != new_out:
+                out_states[bid] = new_out
+                changed = True
+        if not changed:
+            break
+
+    changed = False
+    for block in fn.blocks:
+        if block.id not in in_states:
+            continue
+        mapping = dict(in_states[block.id])
+        for instr in block.instrs:
+            if isinstance(instr, Const):
+                _kill_defs(mapping, instr.defs())
+                mapping[instr.dst] = Imm(instr.value)
+                continue
+            if isinstance(instr, Copy):
+                new_src = _resolve_operand(instr.src, mapping)
+                if new_src != instr.src:
+                    instr.src = new_src
+                    stats.global_propagated += 1
+                    changed = True
+                _kill_defs(mapping, instr.defs())
+                if isinstance(new_src, Imm):
+                    mapping[instr.dst] = Imm(new_src.value)
+                elif isinstance(new_src, int) and new_src != instr.dst:
+                    mapping[instr.dst] = new_src
+                continue
+            rewritten = _rewrite_instr(instr, mapping)
+            if rewritten:
+                stats.global_propagated += rewritten
+                changed = True
+            _kill_defs(mapping, instr.defs())
+        if block.term is not None:
+            rewritten = _rewrite_term(block.term, mapping)
+            if rewritten:
+                stats.global_propagated += rewritten
+                changed = True
+    return changed
+
+
+def _licm_candidate(instr) -> bool:
+    if isinstance(instr, (Const, Copy, Unary, FrameAddr, GlobalAddr, LabelAddr)):
+        return True
+    if isinstance(instr, Binary):
+        return instr.op not in ("/", "%")
+    return False
+
+
+def _licm(fn: IRFunction, stats: IROptStats) -> bool:
+    """Hoist pure, non-trapping loop-invariant computations to preheaders."""
+    if not fn.blocks:
+        return False
+    reachable, dom = _reachable_and_dominators(fn)
+    by_id = {block.id: block for block in fn.blocks}
+    back_edges: dict[int, set[int]] = {}
+    for block in fn.blocks:
+        if block.id not in reachable or block.term is None:
+            continue
+        for target in block.term.targets():
+            if target in dom.get(block.id, set()):
+                back_edges.setdefault(target, set()).add(block.id)
+    if not back_edges:
+        return False
+
+    changed = False
+    entry = fn.blocks[0].id
+
+    def natural_loop(header: int, latches: set[int]) -> set[int]:
+        loop = {header}
+        stack = list(latches)
+        while stack:
+            bid = stack.pop()
+            if bid in loop:
+                continue
+            loop.add(bid)
+            if bid == header:
+                continue
+            for pred in by_id[bid].pred:
+                if pred in reachable and pred not in loop:
+                    stack.append(pred)
+        return loop
+
+    headers = sorted(back_edges, key=lambda h: len(natural_loop(h, back_edges[h]))) 
+    for header in headers:
+        if header == entry or header not in by_id:
+            continue
+        reachable, dom = _reachable_and_dominators(fn)
+        if header not in reachable:
+            continue
+        by_id = {block.id: block for block in fn.blocks}
+        latches = back_edges.get(header, set())
+        if not latches:
+            continue
+        loop_blocks = natural_loop(header, latches)
+        must_blocks = {bid for bid in loop_blocks
+                       if all(bid in dom.get(latch, set()) for latch in latches)}
+        loop_def_count: dict[int, int] = {}
+        for bid in loop_blocks:
+            for instr in by_id[bid].instrs:
+                for reg in instr.defs():
+                    loop_def_count[reg] = loop_def_count.get(reg, 0) + 1
+        loop_defs: set[int] = set(loop_def_count)
+        liveness = compute_liveness(fn)
+        live_in_header = liveness.live_in.get(header, set())
+        hoisted = []
+        loop_changed = True
+        while loop_changed:
+            loop_changed = False
+            for block in fn.blocks:
+                if block.id not in must_blocks:
+                    continue
+                kept = []
+                for instr in block.instrs:
+                    if not _licm_candidate(instr):
+                        kept.append(instr)
+                        continue
+                    defs = instr.defs()
+                    dst = defs[0] if len(defs) == 1 else None
+                    uses = set(instr.uses())
+                    if (dst is not None and dst not in live_in_header
+                            and loop_def_count.get(dst, 0) == 1
+                            and not (uses & loop_defs)):
+                        hoisted.append(instr)
+                        loop_def_count[dst] = 0
+                        loop_defs.discard(dst)
+                        stats.licm_hoisted += 1
+                        loop_changed = True
+                        changed = True
+                    else:
+                        kept.append(instr)
+                block.instrs = kept
+        if not hoisted:
+            continue
+        # Redirect all outside-loop predecessors through a new preheader that
+        # executes exactly when the loop is entered.
+        compute_cfg(fn)
+        header_block = by_id[header]
+        outside_preds = [p for p in header_block.pred if p not in loop_blocks]
+        if not outside_preds:
+            # Put instructions back is unnecessary: entry-header loops are
+            # skipped above; this guard only handles malformed CFGs.
+            for instr in hoisted:
+                header_block.instrs.append(instr)
+                loop_defs.add(instr.defs()[0])
+                stats.licm_hoisted -= 1
+            hoisted = []
+            continue
+        next_id = max(block.id for block in fn.blocks) + 1
+        used_labels = {block.label for block in fn.blocks}
+        label = f".Llicm_{fn.name}_{next_id}"
+        suffix = 0
+        while label in used_labels:
+            suffix += 1
+            label = f".Llicm_{fn.name}_{next_id}_{suffix}"
+        preheader = BasicBlock(next_id, label, hoisted, Jump(header))
+        for block in fn.blocks:
+            if block.id in loop_blocks:
+                continue
+            term = block.term
+            if isinstance(term, Jump) and term.target == header:
+                term.target = next_id
+            elif isinstance(term, Branch):
+                if term.true_block == header:
+                    term.true_block = next_id
+                if term.false_block == header:
+                    term.false_block = next_id
+            elif isinstance(term, BranchCmp):
+                if term.true_block == header:
+                    term.true_block = next_id
+                if term.false_block == header:
+                    term.false_block = next_id
+        header_index = next(i for i, block in enumerate(fn.blocks) if block.id == header)
+        fn.blocks.insert(header_index, preheader)
+        compute_cfg(fn)
     return changed
 
 
@@ -709,6 +1002,8 @@ def optimize_ir(program: IRProgram, max_rounds: int = 8) -> tuple[IRProgram, IRO
             changed |= _fold_function(fn, stats)
             changed |= _cse(fn, stats)
             changed |= _propagate(fn, stats)
+            changed |= _global_propagate(fn, stats)
+            changed |= _licm(fn, stats)
             changed |= _dce(fn, stats)
             changed |= _thread_jumps(fn, stats)
             changed |= _remove_unreachable(fn, stats)

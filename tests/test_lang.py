@@ -9,10 +9,11 @@ from tests.helpers import run_program, compile_error
 from genesis.lang import Compiler, CompileError
 from genesis.lang.ast import INT
 from genesis.lang.ir import (
-    BasicBlock, Binary, BoundsCheck, BranchCmp, Call, Const, Copy, IRFunction,
-    IRProgram, Imm, Jump, Param, Return, Store, build_ir, compute_liveness,
+    BasicBlock, Binary, BoundsCheck, Branch, BranchCmp, Call, Const, Copy, IRFunction,
+    IRProgram, Imm, Jump, LoadGlobal, Param, Return, Store, StoreGlobal, build_ir,
+    compute_liveness,
 )
-from genesis.lang.ir_opt import IROptStats, _cse, optimize_ir
+from genesis.lang.ir_opt import IROptStats, _cse, _global_propagate, _licm, optimize_ir
 from genesis.lang.lexer import tokenize
 from genesis.lang.optimizer import optimize
 from genesis.lang.parser import Parser
@@ -1013,6 +1014,105 @@ class TestIRBackend(unittest.TestCase):
         self.assertFalse(_cse(fn, stats2))
         self.assertEqual(stats2.cse_hits, 0)
 
+    def test_ir_optimizer_licm_hoists_only_safe_invariants(self):
+        b0 = BasicBlock(0, ".Le", [Const(0, 3), Const(1, 4), Const(2, 0), Const(6, 10)], Jump(1))
+        b1 = BasicBlock(1, ".Lh", [
+            Binary(3, "*", 0, 1),
+            Binary(4, "+", 3, Imm(1)),
+            LoadGlobal(5, "g"),
+            Binary(7, "/", 0, Imm(0)),
+            BoundsCheck(Imm(5), 4),
+        ], BranchCmp("<", 2, 6, 2, 3))
+        b2 = BasicBlock(2, ".Lb", [
+            Binary(2, "+", 2, Imm(1)),
+            StoreGlobal("g", 2),
+            Call(None, "f", []),
+        ], Jump(1))
+        b3 = BasicBlock(3, ".Lx", [], Return(4))
+        fn = IRFunction("loop", INT, [b0, b1, b2, b3], 8, 0)
+        stats = IROptStats()
+        self.assertTrue(_licm(fn, stats))
+        self.assertEqual(stats.licm_hoisted, 2)
+        preheaders = [b for b in fn.blocks if b.label.startswith(".Llicm_loop_")]
+        self.assertEqual(len(preheaders), 1)
+        hoisted_ops = [i.op for i in preheaders[0].instrs if isinstance(i, Binary)]
+        self.assertEqual(hoisted_ops, ["*", "+"])
+        header = next(b for b in fn.blocks if b.id == 1)
+        header_types = [type(i) for i in header.instrs]
+        self.assertIn(LoadGlobal, header_types)
+        self.assertIn(Binary, header_types)  # div by zero stays in loop
+        self.assertIn(BoundsCheck, header_types)
+        body = next(b for b in fn.blocks if b.id == 2)
+        self.assertTrue(any(isinstance(i, StoreGlobal) for i in body.instrs))
+        self.assertTrue(any(isinstance(i, Call) for i in body.instrs))
+
+        # An invariant in a conditional branch inside the loop does not
+        # dominate the latch and must not be hoisted.
+        d0 = BasicBlock(0, ".Lde", [Param(0, 0), Param(1, 1), Const(2, 0), Const(3, 5)], Jump(1))
+        d1 = BasicBlock(1, ".Ldh", [], BranchCmp("<", 2, 3, 2, 4))
+        d2 = BasicBlock(2, ".Ldb", [], Branch(Imm(1), 5, 6))
+        d3 = BasicBlock(3, ".Ldl", [Binary(2, "+", 2, Imm(1))], Jump(1))
+        d4 = BasicBlock(4, ".Ldx", [], Return(2))
+        d5 = BasicBlock(5, ".Ldt", [Binary(4, "*", 0, 1)], Jump(3))
+        d6 = BasicBlock(6, ".Ldf", [], Jump(3))
+        fn2 = IRFunction("branchloop", INT, [d0, d1, d2, d3, d4, d5, d6], 5, 0)
+        stats2 = IROptStats()
+        self.assertFalse(_licm(fn2, stats2))
+        self.assertEqual(stats2.licm_hoisted, 0)
+
+        # Non-SSA reset of a loop variable: the same vreg is defined twice in
+        # the loop (reset then increment), so the constant reset must stay.
+        e0 = BasicBlock(0, ".Lee", [Const(2, 0), Const(3, 5)], Jump(1))
+        e1 = BasicBlock(1, ".Leh", [], BranchCmp("<", 2, 3, 2, 3))
+        e2 = BasicBlock(2, ".Leb", [
+            Const(4, 0),
+            Binary(4, "+", 4, Imm(1)),
+            StoreGlobal("g", 4),
+            Binary(2, "+", 2, Imm(1)),
+        ], Jump(1))
+        e3 = BasicBlock(3, ".Lex", [], Return(Imm(0)))
+        fn3 = IRFunction("multidef", INT, [e0, e1, e2, e3], 5, 0)
+        stats3 = IROptStats()
+        self.assertFalse(_licm(fn3, stats3))
+        self.assertEqual(stats3.licm_hoisted, 0)
+
+    def test_ir_optimizer_global_propagation_and_bounds(self):
+        # Merge of two different constants must not propagate.
+        m0 = BasicBlock(0, ".Lm0", [], BranchCmp("==", Imm(0), Imm(0), 1, 2))
+        m1 = BasicBlock(1, ".Lm1", [Const(0, 5)], Jump(3))
+        m2 = BasicBlock(2, ".Lm2", [Const(0, 9)], Jump(3))
+        m3 = BasicBlock(3, ".Lm3", [Binary(1, "+", 0, Imm(1))], Return(1))
+        fn_merge = IRFunction("merge", INT, [m0, m1, m2, m3], 2, 0)
+        stats_merge = IROptStats()
+        self.assertFalse(_global_propagate(fn_merge, stats_merge))
+        self.assertEqual(stats_merge.global_propagated, 0)
+        self.assertIsInstance(fn_merge.blocks[3].instrs[0].left, int)
+
+        # Cross-block constant/copy propagation enables safe BoundsCheck and
+        # comparison elimination.
+        b0 = BasicBlock(0, ".L0", [Const(0, 2)], Jump(1))
+        b1 = BasicBlock(1, ".L1", [
+            Copy(1, 0),
+            BoundsCheck(1, 5),
+            Binary(2, "*", 1, Imm(3)),
+        ], BranchCmp("<", 1, Imm(5), 2, 3))
+        b2 = BasicBlock(2, ".L2", [], Return(2))
+        b3 = BasicBlock(3, ".L3", [], Return(Imm(0)))
+        fn = IRFunction("prop", INT, [b0, b1, b2, b3], 3, 0)
+        program, stats = optimize_ir(IRProgram([fn]))
+        self.assertGreaterEqual(stats.global_propagated, 2)
+        self.assertEqual(stats.bounds_removed, 1)
+        self.assertGreaterEqual(stats.folded, 1)
+        self.assertFalse(any(isinstance(i, BoundsCheck)
+                             for block in program.functions[0].blocks
+                             for i in block.instrs))
+        # Out-of-range constants remain trapping BoundsChecks.
+        bad = BasicBlock(0, ".Lbad", [BoundsCheck(Imm(5), 3)], Return(Imm(0)))
+        bad_prog, _ = optimize_ir(IRProgram([IRFunction("bad", INT, [bad], 1, 0)]))
+        self.assertTrue(any(isinstance(i, BoundsCheck)
+                            for block in bad_prog.functions[0].blocks
+                            for i in block.instrs))
+
     def test_ir_optimizer_inlines_pure_leaf_only(self):
         source = '''
         var g: int = 0;
@@ -1105,8 +1205,9 @@ class TestIRBackend(unittest.TestCase):
         self.assertGreaterEqual(stats.dead_removed, 2)
         self.assertEqual(stats.blocks_removed, 1)
         self.assertEqual(len(fn1.blocks), 2)
-        self.assertTrue(any(isinstance(i, Const) and i.dst == 0 and i.value == 42
-                            for i in fn1.blocks[0].instrs))
+        # Global constant propagation folds the value into the return and DCE
+        # removes the now-dead Const definition.
+        self.assertEqual(fn1.blocks[1].term.src, Imm(42))
         self.assertIsInstance(fn1.blocks[0].term, Jump)
         instrs = [i for block in fn2.blocks for i in block.instrs]
         self.assertIsInstance(fn2.blocks[0].term, Return)
