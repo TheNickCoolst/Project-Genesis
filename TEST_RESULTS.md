@@ -8,8 +8,8 @@ maschinenlesbar gespeichert in `build/test_results.json`.
 
 | Kennzahl | Wert |
 |---|---|
-| Tests gesamt | **235** |
-| bestanden | **235** |
+| Tests gesamt | **236** |
+| bestanden | **236** |
 | fehlgeschlagen | 0 |
 | Fehler (Exceptions) | 0 |
 | übersprungen | 0 |
@@ -46,7 +46,7 @@ vorige neue Test `test_user_file_syscalls_heap_and_error_codes` (Dateisyscalls/`
 Heap) bleibt enthalten.
 
 Ziel aus Abschnitt 33 waren mindestens 1.000 substanzielle Tests „sofern das Budget dies
-erlaubt“. Die 235 Tests sind echt und nicht redundant aufgebläht; die 1.000er-Marke ist
+erlaubt“. Die 236 Tests sind echt und nicht redundant aufgebläht; die 1.000er-Marke ist
 **nicht erreicht** und wird nicht als erreicht dargestellt.
 
 ## Aufschlüsselung nach Modul
@@ -63,9 +63,9 @@ Laufzeiten sind Summen der Einzeltests aus `build/test_results.json` (volle Suit
 | `tests/test_fs.py` | 21 | 0,012 s | Superblock, Datei-/Text-Roundtrip, Verzeichnisse, Löschen/Inode-Reuse, Namen, Wachstum, Voll-Disk, Korruption (Superblock/Inode/Bitmap/Root), Disk-Image-Layout/Extraktion, Truncation, strukturelle fsck-Prüfungen inkl. übergroßer Verzeichnisgröße ohne Hänger |
 | `tests/test_debug.py` | 10 | 0,078 s | Breakpoints/Step/History, Watchpoints, Speicher/Disasm/Stack/State/Backtrace (RAM-Grenzen, Zyklen), Stop-Gründe (Limit/Fault/Halted), Opcode-Profil (Factory, illegal, misaligned PC) |
 | `tests/test_boot.py` | **33** | 3 neue Tests (~8,5 s, ~18 s, ~18 s) | Boot+Shell+Persistenz+fsck, `touch`/`cp`/`mv`/mehrfaches `cat`, Gast-Verzeichnis-Löschen, App-Suite, Bootloader-Fehler (3), Recovery-Shell, Snapshot-Resume, Host-App-Trampolin, Desktop-GUI, 3D-Demo; **neu (20.12.2026):** `test_user_isolation_fault_recovery_and_syscall_abi` (MMIO-/Kernel-RAM-/Illegal-Opcode-Faults nur für die App, Shell bleibt intakt, Syscall-ABI `-1`/`-2`/`-3`/gültiges `WRITE`/`GETPID`/`EXIT`), `test_round_robin_timer_preemption_and_process_table` (zwei User-Apps mit getrennten Globals, Timer-Präemption `ABAB…`, PCB `ps`, `sysinfo`-Zähler inkl. Faults), `test_user_yield_scheduling_and_per_pid_wait` (kooperatives `SYS_YIELD`, `wait PID`, Reap), `test_process_table_limits_seven_user_slots` (7 User-Slots, 8. `spawn` → `process table full`), `test_slot_reuse_zeroes_previous_process_memory` (PID-/Slot-Reuse nach normalem Exit: Restbytes im gesamten geprüften Slotbereich 0, `SCRATCH=0`, eigenes Global bleibt intakt) |
-| `tests/test_cli.py` | 20 | 10,998 s | Version/isa-doc, compile/run/info/Fehler, asm/link/disasm/run, debug/profile, `info`-Fälle, `compile --backend`, Linkerfehler ohne Traceback, fehlende Dateien, `profile --json`, Roh-`disasm`, `isa-doc -o`, `mkfs --help`, einheitliche Fehler (unbekannter Befehl, fehlendes Argument), `test --help/--list`, Manifest-Konsistenz, `bench --help --ir-opt` |
+| `tests/test_cli.py` | 21 | 10,998 s | Version/isa-doc, compile/run/info/Fehler, asm/link/disasm/run, debug/profile, `info`-Fälle, `compile --backend`, Linkerfehler ohne Traceback, fehlende Dateien, `profile --json`, Roh-`disasm`, `isa-doc -o`, `mkfs --help`, einheitliche Fehler (unbekannter Befehl, fehlendes Argument), `test --help/--list`, Manifest-Konsistenz, `bench --help --ir-opt` |
 | `tests/test_runner.py` | 3 | 0,002 s | `summarize_records` (Zähler/Schema/Flags, unexpected success als Fehlschlag, expected failures), fehlgeschlagene Subtests am Elternrecord, `--list` |
-| **Gesamt** | **235** | Summe nicht separat erfasst (Runner 111,883 s) | |
+| **Gesamt** | **236** | Summe nicht separat erfasst (Runner 111,883 s) | |
 
 ## Langsame Tests (Host-Wandzeit, voller Lauf 20.12.2026)
 

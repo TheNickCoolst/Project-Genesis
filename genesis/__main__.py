@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import struct
 import sys
@@ -372,15 +373,34 @@ def _print_gfs_info(data: bytes, label: str) -> None:
     print(f"  hint       use 'genesis fsck <file>' to verify integrity")
 
 
+def _object_info(obj) -> dict:
+    return {
+        "format": "GENO1",
+        "entry": obj.entry,
+        "sections": [{"name": sec.name, "size": len(sec.data)} for sec in obj.sections],
+        "symbols": [{"name": sym.name, "section": sym.section, "value": sym.value,
+                     "global": sym.global_} for sym in obj.symbols],
+        "relocations": len(obj.relocations),
+    }
+
+
 def cmd_info(args) -> int:
+    json_out = bool(getattr(args, "json", False))
     try:
         data = Path(args.file).read_bytes()
         if data[:4] == EXE_MAGIC:
-            for key, value in describe_executable(data).items():
+            fields = describe_executable(data)
+            if json_out:
+                print(json.dumps({"format": "GEX1", **fields}, sort_keys=True))
+                return 0
+            for key, value in fields.items():
                 print(f"{key:12s} {value}")
             return 0
         if data[:4] == OBJ_MAGIC:
             obj = read_object(data)
+            if json_out:
+                print(json.dumps(_object_info(obj), sort_keys=True))
+                return 0
             print(f"object entry={obj.entry} sections={len(obj.sections)} symbols={len(obj.symbols)} relocations={len(obj.relocations)}")
             for sec in obj.sections:
                 print(f"  section {sec.name}: {len(sec.data)} bytes")
@@ -390,6 +410,8 @@ def cmd_info(args) -> int:
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
         from tools.mkfs import GFS_MAGIC, FS_BLOCKS, BLOCK, FS_LBA
+        if json_out:
+            raise FormatError("--json is only available for GEX1 and GENO1 files")
         if len(data) == FS_BLOCKS * BLOCK and len(data) >= 40 and \
                 struct.unpack_from("<I", data, 0)[0] == GFS_MAGIC:
             _print_gfs_info(data, "filesystem")
@@ -546,6 +568,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("info", help="show executable or object metadata")
     sp.add_argument("file")
+    sp.add_argument("--json", action="store_true",
+                   help="print executable/object metadata as JSON")
     sp.set_defaults(func=cmd_info)
 
     sp = sub.add_parser("debug", help="interactive instruction-level debugger")
