@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-25: Hilfe-Beispiele je Unterbefehl)
+
+### CLI und Tests
+- `genesis build --help`, `boot --help`, `compile --help`, `fsck --help` und
+  `test --help` zeigen jetzt je einen `examples:`-Block mit einem konkreten Aufruf
+  (kleine Argparse-Hilfsfunktion `_add_subparser` im CLI-Modul, kein Kern-Code
+  geändert).
+- Fünf neue Tests in `tests/test_cli.py`: `test_build_help_shows_example`,
+  `test_boot_help_shows_example`, `test_compile_help_shows_example`,
+  `test_fsck_help_shows_example`, `test_test_help_shows_example` – je einer pro
+  Unterbefehl.
+- Doku-Zahlen per `tools/sync_doc_counts.py` auf 216 Tests nachgezogen (CLI-Modul
+  12 → 17); `TECHNICAL_DEBT.md` TD-25 als behoben markiert (keine offenen Punkte).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Volle lokale Suite: **216/216 grün in 111,6 s** (Testausführung 108,3 s);
+  `tools/sync_doc_counts.py` hat die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-25: Einheitliche CLI-Fehlermeldungen)
 
 ### CLI und Tests

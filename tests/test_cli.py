@@ -193,6 +193,36 @@ class TestCLI(unittest.TestCase):
             self.assertIn("link error", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_build_help_shows_example(self):
+        r = cli("build", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("examples:", r.stdout)
+        self.assertIn("genesis build --opt 1", r.stdout)
+
+    def test_boot_help_shows_example(self):
+        r = cli("boot", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("examples:", r.stdout)
+        self.assertIn("genesis boot build/genesis.img --input", r.stdout)
+
+    def test_compile_help_shows_example(self):
+        r = cli("compile", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("examples:", r.stdout)
+        self.assertIn("genesis compile apps/fib.gen --opt 3 --backend ir", r.stdout)
+
+    def test_fsck_help_shows_example(self):
+        r = cli("fsck", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("examples:", r.stdout)
+        self.assertIn("genesis fsck build/genesis.img", r.stdout)
+
+    def test_test_help_shows_example(self):
+        r = cli("test", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("examples:", r.stdout)
+        self.assertIn("genesis test --json build/test_results.json", r.stdout)
+
     def test_help_shows_usage_examples(self):
         r = cli("--help")
         self.assertEqual(r.returncode, 0, r.stderr)

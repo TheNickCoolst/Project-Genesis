@@ -455,6 +455,15 @@ def cmd_mkfs(args) -> int:
     return mkfs_main(args.mkfs_args)
 
 
+def _add_subparser(sub, name: str, help_text: str, example: str) -> argparse.ArgumentParser:
+    return sub.add_parser(
+        name,
+        help=help_text,
+        epilog=f"examples:\n  {example}\n",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = GenesisArgumentParser(
         prog="genesis",
@@ -472,12 +481,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"GENESIS {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
-    sp = sub.add_parser("build", help="build bootloader, kernel, apps and bootable disk")
+    sp = _add_subparser(sub, "build", "build bootloader, kernel, apps and bootable disk",
+                        "genesis build --opt 1")
     sp.add_argument("--opt", type=int, default=1, choices=[0, 1, 2, 3])
     sp.add_argument("--quiet", action="store_true")
     sp.set_defaults(func=cmd_build)
 
-    sp = sub.add_parser("boot", help="boot the GENESIS OS from a disk image")
+    sp = _add_subparser(sub, "boot", "boot the GENESIS OS from a disk image",
+                        "genesis boot build/genesis.img --input 'run fib.gx\\nexit\\n'")
     sp.add_argument("image", nargs="?", default=str(ROOT / "build" / "genesis.img"))
     sp.add_argument("--input", help="scripted console input; \\n becomes a newline")
     sp.add_argument("--script", help="file with console input")
@@ -497,7 +508,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quiet", action="store_true")
     sp.set_defaults(func=cmd_run)
 
-    sp = sub.add_parser("compile", help="compile a Genesis source file")
+    sp = _add_subparser(sub, "compile", "compile a Genesis source file",
+                        "genesis compile apps/fib.gen --opt 3 --backend ir")
     sp.add_argument("source")
     sp.add_argument("-o", "--output")
     sp.add_argument("--obj", help="also write GENO1 object file")
@@ -551,7 +563,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--output")
     sp.set_defaults(func=cmd_isa_doc)
 
-    sp = sub.add_parser("fsck", help="check a GENESIS disk or GFS1 image")
+    sp = _add_subparser(sub, "fsck", "check a GENESIS disk or GFS1 image",
+                        "genesis fsck build/genesis.img")
     sp.add_argument("image")
     sp.set_defaults(func=cmd_fsck)
 
@@ -560,7 +573,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("mkfs_args", nargs=argparse.REMAINDER)
     sp.set_defaults(func=cmd_mkfs)
 
-    sp = sub.add_parser("test", help="run the automated test suite")
+    sp = _add_subparser(sub, "test", "run the automated test suite",
+                        "genesis test --json build/test_results.json")
     sp.add_argument("--json", dest="output", help="write machine-readable results")
     sp.add_argument("--pattern", default="test_*.py")
     sp.add_argument("--fast", action="store_true", help="skip long GUI/3D integration tests")
