@@ -571,6 +571,132 @@ class TestBootIntegration(unittest.TestCase):
         for gone in ("docs", "root.txt", "root2.txt"):
             self.assertNotIn(gone, names)
 
+    def test_shell_variables_and_aliases(self):
+        long70 = "a" * 70
+        script = (
+            "set greeting hello\n"
+            "echo $greeting world\n"
+            "set name one two\n"
+            "echo $name\n"
+            "set name changed\n"
+            "echo $name\n"
+            "unset name\n"
+            "echo $name done\n"
+            "echo $UNKNOWN end\n"
+            "echo plain\n"
+            "set\n"
+            "set greeting\n"
+            "set bad-name x\n"
+            "set A ok\n"
+            f"set A {long70}\n"
+            "echo $A\n"
+            "unset\n"
+            "unset missing\n"
+            "set v1 1\n"
+            "set v2 2\n"
+            "set v3 3\n"
+            "set v4 4\n"
+            "set v5 5\n"
+            "set v6 6\n"
+            "set v7 7\n"
+            "alias\n"
+            "alias ll=ls\n"
+            "ll | head 2\n"
+            "alias g=echo hello\n"
+            "g world\n"
+            "alias say=echo piped\n"
+            "say hi | grep hi\n"
+            "alias\n"
+            "alias badtoken\n"
+            "alias bad-name=echo x\n"
+            f"alias t={long70}\n"
+            "alias a1=echo 1\n"
+            "alias a2=echo 2\n"
+            "alias a3=echo 3\n"
+            "alias a4=echo 4\n"
+            "alias a5=echo 5\n"
+            "alias a6=echo 6\n"
+            "unalias a1\n"
+            "unalias a2\n"
+            "unalias a3\n"
+            "unalias a4\n"
+            "unalias a5\n"
+            "unalias g\n"
+            "g\n"
+            "unalias missing\n"
+            "unalias\n"
+            "alias loop=loop\n"
+            "loop\n"
+            "alias p=q\n"
+            "alias q=p\n"
+            "p\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        self.assertEqual(body_of("set greeting hello"), "")
+        self.assertEqual(body_of("echo $greeting world"), "hello world\n")
+        self.assertEqual(body_of("set name one two"), "")
+        self.assertEqual(body_of("echo $name"), "one two\n")
+        self.assertEqual(body_of("echo $name", 1), "changed\n")
+        self.assertEqual(body_of("unset name"), "")
+        self.assertEqual(body_of("echo $name done"), "done\n")
+        self.assertEqual(body_of("echo $UNKNOWN end"), "end\n")
+        self.assertEqual(body_of("echo plain"), "plain\n")
+        self.assertEqual(body_of("set"), "usage: set <name> <value...>\n")
+        self.assertEqual(body_of("set greeting"), "usage: set <name> <value...>\n")
+        self.assertEqual(body_of("set bad-name x"), "set: invalid variable name\n")
+        self.assertEqual(body_of("set A ok"), "")
+        self.assertEqual(body_of(f"set A {long70}"), "set: value too long (max 63)\n")
+        self.assertEqual(body_of("echo $A"), "ok\n")
+        self.assertEqual(body_of("unset"), "usage: unset <name>\n")
+        self.assertEqual(body_of("unset missing"), "unset: not found: missing\n")
+        self.assertEqual(body_of("set v7 7"), "set: too many variables (max 8)\n")
+        self.assertEqual(body_of("alias"), "alias: no aliases\n")
+        self.assertEqual(body_of("alias ll=ls"), "")
+        pipe_out = body_of("ll | head 2")
+        pipe_lines = pipe_out.splitlines()
+        self.assertEqual(len(pipe_lines), 2, msg=pipe_out)
+        self.assertIn("ino  kind  size  name", pipe_lines[0])
+        self.assertIn("hello.txt", pipe_lines[1])
+        self.assertEqual(body_of("alias g=echo hello"), "")
+        self.assertEqual(body_of("g world"), "hello world\n")
+        self.assertEqual(body_of("alias say=echo piped"), "")
+        self.assertEqual(body_of("say hi | grep hi"), "piped hi\n")
+        self.assertEqual(body_of("alias", 1),
+                         "ll=ls\ng=echo hello\nsay=echo piped\n")
+        self.assertEqual(body_of("alias badtoken"), "usage: alias <name>=<command>\n")
+        self.assertEqual(body_of("alias bad-name=echo x"), "alias: invalid name\n")
+        self.assertEqual(body_of(f"alias t={long70}"),
+                         "alias: value too long (max 63)\n")
+        self.assertEqual(body_of("alias a6=echo 6"),
+                         "alias: too many aliases (max 8)\n")
+        self.assertEqual(body_of("unalias g"), "")
+        self.assertEqual(body_of("g"), "unknown command: g (type 'help')\n")
+        self.assertEqual(body_of("unalias missing"), "unalias: not found: missing\n")
+        self.assertEqual(body_of("unalias"), "usage: unalias <name>\n")
+        self.assertEqual(body_of("alias loop=loop"), "")
+        self.assertEqual(body_of("loop"), "alias: expansion too deep (cycle?)\n")
+        self.assertEqual(body_of("alias p=q"), "")
+        self.assertEqual(body_of("alias q=p"), "")
+        self.assertEqual(body_of("p"), "alias: expansion too deep (cycle?)\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

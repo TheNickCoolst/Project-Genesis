@@ -6,6 +6,11 @@ const SHELL_LINE_MAX: int = 128;
 const TEXT_WORDS_MAX: int = 2048;
 const FBUF_WORDS: int = 2304;
 const MAX_TEXT_LINES: int = 64;
+const MAX_VARS: int = 8;
+const VAR_VALUE_MAX: int = 63;
+const MAX_ALIASES: int = 8;
+const ALIAS_VALUE_MAX: int = 63;
+const MAX_ALIAS_DEPTH: int = 8;
 
 var line: [int; 128];
 var tokens: [int; 128];
@@ -22,6 +27,14 @@ var line_starts: [int; 64];
 var line_ends: [int; 64];
 var hist_lines: [int; 640];
 var hist_count: int = 0;
+var expand_buf: [int; 128];
+var var_names: [int; 128];
+var var_vals: [int; 512];
+var var_count: int = 0;
+var alias_names: [int; 128];
+var alias_vals: [int; 512];
+var alias_count: int = 0;
+var alias_depth: int = 0;
 
 fn shell_tokenize(nwords: int) {
     let mut n: int = 0;
@@ -377,6 +390,10 @@ fn shell_is_builtin(name: ptr) -> bool {
     if str_eq(name, "exit") { return true; }
     if str_eq(name, "echo") { return true; }
     if str_eq(name, "which") { return true; }
+    if str_eq(name, "set") { return true; }
+    if str_eq(name, "unset") { return true; }
+    if str_eq(name, "alias") { return true; }
+    if str_eq(name, "unalias") { return true; }
     if str_eq(name, "ls") { return true; }
     if str_eq(name, "cat") { return true; }
     if str_eq(name, "wc") { return true; }
@@ -608,8 +625,175 @@ fn shell_redir_error(code: int) {
     }
 }
 
-// Tokenize one line, handle 'cmd1 | cmd2' and '>' / '>>' redirection.
-fn shell_execute_line(nwords: int) {
+fn shell_valid_name(p: ptr) -> bool {
+    let mut a: int = raw(p);
+    let mut n: int = 0;
+    let mut c: int = read32(a);
+    if c == 0 {
+        return false;
+    }
+    while c != 0 {
+        let mut ok: bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                    (c >= 48 && c <= 57) || c == 95;
+        if !ok {
+            return false;
+        }
+        n += 1;
+        if n > 15 {
+            return false;
+        }
+        a += 4;
+        c = read32(a);
+    }
+    return true;
+}
+
+fn shell_var_index(name: ptr) -> int {
+    let mut i: int = 0;
+    while i < var_count {
+        if str_eq(as_ptr(raw(addr(var_names)) + i * 64), name) {
+            return i;
+        }
+        i += 1;
+    }
+    return 0 - 1;
+}
+
+fn shell_alias_index(name: ptr) -> int {
+    let mut i: int = 0;
+    while i < alias_count {
+        if str_eq(as_ptr(raw(addr(alias_names)) + i * 64), name) {
+            return i;
+        }
+        i += 1;
+    }
+    return 0 - 1;
+}
+
+// Expand $NAME references in line. Returns new length or -1 if too long.
+fn shell_expand_line(nwords: int) -> int {
+    let mut out: int = raw(addr(expand_buf));
+    let mut n: int = 0;
+    let mut i: int = 0;
+    while i < nwords {
+        let mut c: int = line[i];
+        if c == 36 {
+            let mut j: int = i + 1;
+            let mut name_len: int = 0;
+            while j < nwords && name_len < 15 {
+                let mut d: int = line[j];
+                if (d >= 65 && d <= 90) || (d >= 97 && d <= 122) ||
+                   (d >= 48 && d <= 57) || d == 95 {
+                    name_len += 1;
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            if name_len > 0 {
+                let mut name_buf: [int; 16];
+                let mut nb: int = raw(addr(name_buf));
+                let mut k: int = 0;
+                while k < name_len {
+                    write32(nb + k * 4, line[i + 1 + k]);
+                    k += 1;
+                }
+                write32(nb + name_len * 4, 0);
+                let mut vi: int = shell_var_index(as_ptr(nb));
+                if vi >= 0 {
+                    let mut vb: int = raw(addr(var_vals)) + vi * 256;
+                    let mut vk: int = 0;
+                    let mut vc: int = read32(vb);
+                    while vc != 0 {
+                        if n >= SHELL_LINE_MAX - 1 {
+                            return 0 - 1;
+                        }
+                        write32(out + n * 4, vc);
+                        n += 1;
+                        vk += 1;
+                        vc = read32(vb + vk * 4);
+                    }
+                }
+                i = j;
+            } else {
+                if n >= SHELL_LINE_MAX - 1 {
+                    return 0 - 1;
+                }
+                write32(out + n * 4, c);
+                n += 1;
+                i += 1;
+            }
+        } else {
+            if n >= SHELL_LINE_MAX - 1 {
+                return 0 - 1;
+            }
+            write32(out + n * 4, c);
+            n += 1;
+            i += 1;
+        }
+    }
+    let mut t: int = 0;
+    while t < n {
+        line[t] = read32(out + t * 4);
+        t += 1;
+    }
+    line[n] = 0;
+    return n;
+}
+
+// Build 'alias-value arg1 arg2 ...' into line. Returns length or -1 if too long.
+fn shell_alias_build(ai: int) -> int {
+    let mut out: int = raw(addr(expand_buf));
+    let mut n: int = 0;
+    let mut vb: int = raw(addr(alias_vals)) + ai * 256;
+    let mut vk: int = 0;
+    let mut vc: int = read32(vb);
+    while vc != 0 {
+        if n >= SHELL_LINE_MAX - 1 {
+            return 0 - 1;
+        }
+        write32(out + n * 4, vc);
+        n += 1;
+        vk += 1;
+        vc = read32(vb + vk * 4);
+    }
+    let mut a: int = 1;
+    while a < arg_count {
+        if n >= SHELL_LINE_MAX - 1 {
+            return 0 - 1;
+        }
+        write32(out + n * 4, 32);
+        n += 1;
+        let mut tb: int = raw(arg_ptr(a));
+        let mut ti: int = 0;
+        let mut tc: int = read32(tb);
+        while tc != 0 {
+            if n >= SHELL_LINE_MAX - 1 {
+                return 0 - 1;
+            }
+            write32(out + n * 4, tc);
+            n += 1;
+            ti += 1;
+            tc = read32(tb + ti * 4);
+        }
+        a += 1;
+    }
+    let mut i: int = 0;
+    while i < n {
+        line[i] = read32(out + i * 4);
+        i += 1;
+    }
+    line[n] = 0;
+    return n;
+}
+
+// Expand variables, tokenize one line, handle 'cmd1 | cmd2' and '>' / '>>'.
+fn shell_execute_line(nwords_in: int) {
+    let mut nwords: int = shell_expand_line(nwords_in);
+    if nwords < 0 {
+        puts("expand: line too long\n");
+        return;
+    }
     let mut pp: int = 0;
     while pp < nwords && line[pp] != 124 {
         pp += 1;
@@ -650,6 +834,12 @@ fn shell_execute_line(nwords: int) {
             }
             ti += 1;
         }
+        let mut right_save: [int; 128];
+        let mut rs: int = 0;
+        while rs < nwords - right_start {
+            right_save[rs] = line[right_start + rs];
+            rs += 1;
+        }
         out_capture_start(raw(addr(redir_buf)), 2047);
         shell_dispatch();
         let mut total: int = out_capture_stop();
@@ -668,7 +858,7 @@ fn shell_execute_line(nwords: int) {
         let mut rn: int = nwords - right_start;
         let mut si: int = 0;
         while si < rn {
-            line[si] = line[right_start + si];
+            line[si] = right_save[si];
             si += 1;
         }
         let mut prev: bool = pipe_active;
@@ -697,7 +887,17 @@ fn shell_execute_line(nwords: int) {
         puts("redirect: missing file name\n");
         return;
     }
-    let mut target: ptr = arg_ptr(ri + 1);
+    let mut target_buf: [int; 128];
+    let mut tb: int = raw(arg_ptr(ri + 1));
+    let mut ti2: int = 0;
+    let mut tc: int = read32(tb);
+    while tc != 0 {
+        target_buf[ti2] = tc;
+        ti2 += 1;
+        tc = read32(tb + ti2 * 4);
+    }
+    target_buf[ti2] = 0;
+    let mut target: ptr = as_ptr(raw(addr(target_buf)));
     let mut saved: int = arg_count;
     arg_count = ri;
     out_capture_start(raw(addr(redir_buf)), 2047);
@@ -711,10 +911,32 @@ fn shell_execute_line(nwords: int) {
 }
 
 fn shell_dispatch() {
+    if arg_count > 0 {
+        let mut ai: int = shell_alias_index(arg_ptr(0));
+        if ai >= 0 {
+            if alias_depth >= MAX_ALIAS_DEPTH {
+                puts("alias: expansion too deep (cycle?)\n");
+                return;
+            }
+            let mut alen: int = shell_alias_build(ai);
+            if alen < 0 {
+                puts("alias: expanded line too long\n");
+                return;
+            }
+            alias_depth += 1;
+            shell_execute_line(alen);
+            alias_depth -= 1;
+            return;
+        }
+    }
     if cmd_is("help") {
         puts("GENESIS shell commands:\n");
         puts("  help                 show this help\n");
-        puts("  echo <text...>       print text\n");
+        puts("  echo <text...>       print text (use $name for variables)\n");
+        puts("  set <name> <value>   set a shell variable (max 8, value 63 chars)\n");
+        puts("  unset <name>         remove a shell variable\n");
+        puts("  alias <name>=<cmd>   define an alias (alias alone lists them)\n");
+        puts("  unalias <name>       remove an alias\n");
         puts("  which <cmd>          show whether cmd is a shell builtin\n");
         puts("  cmd > <file>         redirect output to a file (replaces it)\n");
         puts("  cmd >> <file>        redirect output to a file (appends)\n");
@@ -753,6 +975,228 @@ fn shell_dispatch() {
         return;
     }
     if cmd_is("exit") {
+        return;
+    }
+    if cmd_is("set") {
+        if arg_count < 3 {
+            usage("set <name> <value...>");
+            return;
+        }
+        if !shell_valid_name(arg_ptr(1)) {
+            puts("set: invalid variable name\n");
+            return;
+        }
+        let mut n: int = join_args_to(2, as_ptr(raw(addr(text_buf))), 128);
+        if n > VAR_VALUE_MAX {
+            puts("set: value too long (max 63)\n");
+            return;
+        }
+        let mut idx: int = shell_var_index(arg_ptr(1));
+        if idx < 0 {
+            if var_count >= MAX_VARS {
+                puts("set: too many variables (max 8)\n");
+                return;
+            }
+            idx = var_count;
+            var_count += 1;
+            let mut nslot: int = raw(addr(var_names)) + idx * 64;
+            let mut src: int = raw(arg_ptr(1));
+            let mut si: int = 0;
+            let mut sc: int = read32(src);
+            while sc != 0 {
+                write32(nslot + si * 4, sc);
+                si += 1;
+                sc = read32(src + si * 4);
+            }
+            write32(nslot + si * 4, 0);
+        }
+        let mut vslot: int = raw(addr(var_vals)) + idx * 256;
+        let mut tbp: int = raw(addr(text_buf));
+        let mut k: int = 0;
+        while k <= n {
+            write32(vslot + k * 4, read32(tbp + k * 4));
+            k += 1;
+        }
+        return;
+    }
+    if cmd_is("unset") {
+        if arg_count < 2 {
+            usage("unset <name>");
+            return;
+        }
+        let mut idx: int = shell_var_index(arg_ptr(1));
+        if idx < 0 {
+            puts("unset: not found: ");
+            puts(arg_ptr(1));
+            println();
+            return;
+        }
+        let mut i: int = idx;
+        while i + 1 < var_count {
+            let mut dstn: int = raw(addr(var_names)) + i * 64;
+            let mut srcn: int = raw(addr(var_names)) + (i + 1) * 64;
+            let mut k: int = 0;
+            while k < 16 {
+                write32(dstn + k * 4, read32(srcn + k * 4));
+                k += 1;
+            }
+            let mut dstv: int = raw(addr(var_vals)) + i * 256;
+            let mut srcv: int = raw(addr(var_vals)) + (i + 1) * 256;
+            k = 0;
+            while k < 64 {
+                write32(dstv + k * 4, read32(srcv + k * 4));
+                k += 1;
+            }
+            i += 1;
+        }
+        var_count -= 1;
+        return;
+    }
+    if cmd_is("alias") {
+        if arg_count < 2 {
+            if alias_count == 0 {
+                puts("alias: no aliases\n");
+                return;
+            }
+            let mut i: int = 0;
+            while i < alias_count {
+                puts(as_ptr(raw(addr(alias_names)) + i * 64));
+                putc(61);
+                puts(as_ptr(raw(addr(alias_vals)) + i * 256));
+                println();
+                i += 1;
+            }
+            return;
+        }
+        let mut tb: int = raw(arg_ptr(1));
+        let mut len: int = 0;
+        let mut eq: int = 0 - 1;
+        let mut c: int = read32(tb);
+        while c != 0 {
+            if c == 61 && eq < 0 {
+                eq = len;
+            }
+            len += 1;
+            c = read32(tb + len * 4);
+        }
+        if eq <= 0 {
+            usage("alias <name>=<command>");
+            return;
+        }
+        if eq > 15 {
+            puts("alias: invalid name\n");
+            return;
+        }
+        let mut name_buf: [int; 16];
+        let mut nb: int = raw(addr(name_buf));
+        let mut k: int = 0;
+        while k < eq {
+            write32(nb + k * 4, read32(tb + k * 4));
+            k += 1;
+        }
+        write32(nb + eq * 4, 0);
+        if !shell_valid_name(as_ptr(nb)) {
+            puts("alias: invalid name\n");
+            return;
+        }
+        let mut out: int = raw(addr(text_buf));
+        let mut vn: int = 0;
+        let mut k2: int = eq + 1;
+        while k2 < len {
+            if vn > ALIAS_VALUE_MAX {
+                puts("alias: value too long (max 63)\n");
+                return;
+            }
+            write32(out + vn * 4, read32(tb + k2 * 4));
+            vn += 1;
+            k2 += 1;
+        }
+        let mut a: int = 2;
+        while a < arg_count {
+            if vn > ALIAS_VALUE_MAX {
+                puts("alias: value too long (max 63)\n");
+                return;
+            }
+            write32(out + vn * 4, 32);
+            vn += 1;
+            let mut t2: int = raw(arg_ptr(a));
+            let mut ti: int = 0;
+            let mut tc: int = read32(t2);
+            while tc != 0 {
+                if vn > ALIAS_VALUE_MAX {
+                    puts("alias: value too long (max 63)\n");
+                    return;
+                }
+                write32(out + vn * 4, tc);
+                vn += 1;
+                ti += 1;
+                tc = read32(t2 + ti * 4);
+            }
+            a += 1;
+        }
+        if vn == 0 {
+            usage("alias <name>=<command>");
+            return;
+        }
+        if vn > ALIAS_VALUE_MAX {
+            puts("alias: value too long (max 63)\n");
+            return;
+        }
+        write32(out + vn * 4, 0);
+        let mut idx: int = shell_alias_index(as_ptr(nb));
+        if idx < 0 {
+            if alias_count >= MAX_ALIASES {
+                puts("alias: too many aliases (max 8)\n");
+                return;
+            }
+            idx = alias_count;
+            alias_count += 1;
+            let mut nslot: int = raw(addr(alias_names)) + idx * 64;
+            let mut ni: int = 0;
+            while ni <= eq {
+                write32(nslot + ni * 4, read32(nb + ni * 4));
+                ni += 1;
+            }
+        }
+        let mut vslot: int = raw(addr(alias_vals)) + idx * 256;
+        let mut vi: int = 0;
+        while vi <= vn {
+            write32(vslot + vi * 4, read32(out + vi * 4));
+            vi += 1;
+        }
+        return;
+    }
+    if cmd_is("unalias") {
+        if arg_count < 2 {
+            usage("unalias <name>");
+            return;
+        }
+        let mut idx: int = shell_alias_index(arg_ptr(1));
+        if idx < 0 {
+            puts("unalias: not found: ");
+            puts(arg_ptr(1));
+            println();
+            return;
+        }
+        let mut i: int = idx;
+        while i + 1 < alias_count {
+            let mut dstn: int = raw(addr(alias_names)) + i * 64;
+            let mut srcn: int = raw(addr(alias_names)) + (i + 1) * 64;
+            let mut k: int = 0;
+            while k < 16 {
+                write32(dstn + k * 4, read32(srcn + k * 4));
+                k += 1;
+            }
+            let mut dstv: int = raw(addr(alias_vals)) + i * 256;
+            let mut srcv: int = raw(addr(alias_vals)) + (i + 1) * 256;
+            k = 0;
+            while k < 64 {
+                write32(dstv + k * 4, read32(srcv + k * 4));
+                k += 1;
+            }
+            i += 1;
+        }
+        alias_count -= 1;
         return;
     }
     if cmd_is("which") {
