@@ -221,7 +221,7 @@ def cmd_disasm(args) -> int:
         if data[:4] == EXE_MAGIC:
             text = disassemble_executable(data, start_addr=start, count=count)
             if args.info:
-                print(describe_executable(data))
+                print(json.dumps({"format": "GEX1", **describe_executable(data)}, sort_keys=True))
         elif data[:4] == OBJ_MAGIC:
             text = disassemble_object(read_object(data), start_addr=start, count=count)
         else:

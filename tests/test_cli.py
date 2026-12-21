@@ -89,7 +89,10 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("movi a0, 5", r.stdout)
             self.assertIn("jal lr", r.stdout)
-            self.assertIn("magic", r.stdout)
+            info_line = r.stdout.splitlines()[0]
+            info = json.loads(info_line)
+            self.assertEqual(info["format"], "GEX1")
+            self.assertEqual(info["entry"], "0x00010000")
             r = cli("run", str(exe))
             self.assertEqual(r.returncode, 18, r.stderr)
 
