@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-20: Doku-Testzahlen automatisch geprüft)
+
+### Tests und Dokumentation
+- Neuer Test `test_documented_test_counts_match_discovered_suite` in `tests/test_runner.py`
+  entdeckt alle Tests unter `tests/` und vergleicht Gesamtzahl, bestandene Zahl sowie
+  die Modultabelle gegen `README.md` und `TEST_RESULTS.md`. Abweichungen schlagen
+  fehl, statt still veraltete Zahlen zu zeigen.
+- Doku-Zahlen nachgezogen: 179 → 208 Tests in `README.md`, `TEST_RESULTS.md`
+  (Gesamt, bestanden, Modultabelle, Prosa) sowie Lauf-Metadaten (Dauer 105,199 s,
+  Zeitstempel `2026-12-21T08:41:03.494659+00:00`, Image-SHA `c11880e7…af32`, Kernel
+  243.448 B) aus dem Lauf vom 21.12.2026. Veraltete Fast-Lauf-Zahlen durch Verweis
+  auf `build/test_results_fast.json` ersetzt.
+- `TECHNICAL_DEBT.md` TD-20 als teilweise behoben aktualisiert (offen: übrige
+  Prosa-Doku wie `PROJECT_STATE.md`/`FINAL_REPORT.md`, Docs-Generator).
+- Volle lokale Suite: **208/208 grün in 105,2 s** (Testausführung 102,0 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
 ## Unveröffentlicht — 21.12.2026 (Abschlussmessung Boot-Pfad, TD-09 geschlossen)
 
 ### Dokumentation (keine Code-Änderung)
