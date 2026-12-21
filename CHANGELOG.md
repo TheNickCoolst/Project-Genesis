@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Timer-Check im Slow-Path)
+
+### Interpreter (`genesis/cpu.py`, nur Timer-Vergleich in `step()`/`run()`)
+- cProfile nach PR #24: Im Slow-Path (User-Mode, Timer aktiv) rief jeder Schritt
+  `_timer_pending()` → `_timer_value()` auf (boot+fib 44.685 / 44.788 Aufrufe,
+  Scheduler 89.370 / 89.576 Aufrufe).
+- Bei `deterministic=True` vergleichen `step()` und die Kernel-Schleife in `run()`
+  jetzt direkt `cycles >= compare`. Nicht-deterministischer Betrieb nutzt weiterhin
+  `_timer_pending()`. Timer-IRQ, Traps, Zyklen und Ausgaben bleiben gleich.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 0,652 s | **0,650 s** | −0,3 % |
+| Boot + `run fib.gx` | 0,885 s | **0,884 s** | −0,2 % |
+| Scheduler 2× `fib.gx`, Median | 1,176 s | **1,159 s** | −1,5 % |
+| CPU-Interpretation (best) | 2,640 Mio. Instr./s | **2,654 Mio. Instr./s** | +0,5 % |
+| Debugger-Profil `fib.gx` | 0,981 Mio. Schritte/s | **0,991 Mio. Schritte/s** | +1,1 % |
+| cProfile Scheduler gesamt | 1,843 s | **1,822 s** | −1,1 % |
+
+Boot-Zyklen (1.905.910 / 2.385.768), Scheduler-Zyklen und `retired` (2.962.732),
+Exit-Code 0, Ausgabelängen (596 / 833 / 1.597 Byte), SHA256 (`2e556495…8a34` /
+`609d2b8b…8bcb` / `a7ae0f06…831b`), Scheduler-Zähler (103 Switches, 100 Timer-IRQs,
+1 Yield, 2 Programme, 28.764 Zyklen/Switch) und CPU-Schritte (400.004) sind identisch.
+Quellen: `build/benchmarks_before_slowpath.json`, `build/benchmarks_after_timercheck.json`.
+
+### Tests
+- Volle lokale Suite: **206/206 grün in 109,1 s** (Testausführung 105,8 s).
+- `BENCHMARKS.md` Abschnitt 15 und `TECHNICAL_DEBT.md` TD-09 aktualisiert.
+- Standard-Image unverändert: Kernel 243.448 B, SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
 ## Unveröffentlicht — 21.12.2026 (Enge Kernel-Schleife in `Machine.run`)
 
 ### Interpreter (`genesis/cpu.py`, nur `run()` geändert)
