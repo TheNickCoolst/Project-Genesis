@@ -9,9 +9,9 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32` (`opt_level 1`).
 - Kernel: 243.448 Byte (Code 153.564, Daten 89.848), Entry `0x00010000`.
 - Bootloader: 435 Byte (Limit 512). Apps: 8 (Inodes 6–13), Root: 12 Dateien, GFS1 fsck clean.
-- Tests: **219/219 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
-  110,560 s im vollständigen Lauf (`build/test_results.json`,
-  `2026-12-21T09:59:48.734440+00:00`).
+- Tests: **223/223 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
+  118,700 s im vollständigen Lauf (`build/test_results.json`,
+  `2026-12-21T10:14:03.266584+00:00`).
 - Fast-Lauf: überspringt die beiden GUI/3D-Tests (`--fast`; kein neuer Fast-Lauf
   erfasst, `build/test_results_fast.json` ist historisch).
 - Benchmarks (21.12.2026, `build/benchmarks_final_boot.json`, O1-Image `c11880e7…af32`):
@@ -78,11 +78,11 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
   `sort`, `monitor`, `desktop`, `shapes`); GUI-Demos mit PNG-Export.
 - Bootloader, Unikernel mit Recovery-Shell, GFS1 (Gast+Host, 21 FS-Tests inkl.
   überlappender Extents/doppelter Namen/Inode-Referenzen), GUI-Framebuffer.
-- Debugger (6), Test-Runner (3; JSON, `--fast`, `--list`, `--no-build`, `--failfast`,
+- Debugger (10), Test-Runner (3; JSON, `--fast`, `--list`, `--no-build`, `--failfast`,
   Auto-Rebuild), Benchmark-Suite (`--ir-only`, `--ir-backend`, `--ir-opt {2,3}`).
 - CLI (20 Tests; 14 Unterbefehle), Datei-/Format-/Compile-/Link-/Fsck-Fehler ohne
   Traceback.
-- **Tests gesamt 219:** ISA 18, CPU 50, Toolchain 20, Sprache 48, FS 21, Debugger 6,
+- **Tests gesamt 223:** ISA 18, CPU 50, Toolchain 20, Sprache 48, FS 21, Debugger 10,
   Boot 33 (u. a. Isolation/Fault-Recovery/Syscall-ABI, Round-Robin-Timer-Präemption
   inkl. `sysinfo`-Faults, Yield/`wait PID`/Reap, 7-Slot-Grenze, Slot-Wiederverwendung
   mit Nullung und `SCRATCH=0`), CLI 20, Runner 3.
@@ -188,7 +188,7 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
 
 ## Bekannte Fehler / Einschränkungen
 
-- Keine fehlschlagenden Tests (219/219 voll; Fast-Lauf überspringt die 2 GUI/3D-Tests); bekannte
+- Keine fehlschlagenden Tests (223/223 voll; Fast-Lauf überspringt die 2 GUI/3D-Tests); bekannte
   funktionale Grenzen (Details `LIMITATIONS.md`, `TECHNICAL_DEBT.md`, `ERRORS.md`):
   Gast-Verzeichnisoperationen nur auf Root-Ebene; Root im Boot-Image nach 16 Einträgen
   voll; keine MMU/Threads/IPC/Signale, kein Heap-`free`, nur 1 Writer/4 fds, Write-Open
@@ -214,7 +214,7 @@ Zeitlimits, IPC-Warteschlangen mit blockierendem Empfang, Signale/Kill und
 Scheduler-Benchmark sind umgesetzt und getestet (Syscalls 11–20, Boot-Tests
 `test_user_file_syscalls_heap_and_error_codes`,
 `test_scheduler_priorities_time_limits_and_mailbox_ipc` und
-`test_signals_blocking_ipc_and_heap_free`; Belege 219/219 in `build/test_results.json`,
+`test_signals_blocking_ipc_and_heap_free`; Belege 223/223 in `build/test_results.json`,
 Scheduler-Messung in `build/benchmarks.json` vom 22:58:03Z). Als Nächstes: Threads,
 MLFQ/Fairness, Signal-Handler, Heap-Koaleszenz/`realloc`; danach MMU/Paging mit
 Guard-Seiten/W^X; außerdem Schreiben in Unterverzeichnisse, mehrere Writer,
