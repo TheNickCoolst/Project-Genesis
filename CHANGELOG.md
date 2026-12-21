@@ -1,5 +1,55 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (O3-LICM und globale Propagation)
+
+### IR-Optimierer (`genesis/lang/ir_opt.py`, nur `opt_level >= 3`)
+- **LICM (`licm_hoisted`):** Findet natürliche Schleifen über Dominatoren und
+  Back-Edges, legt für jede Schleife einen Preheader an (alle Kanten von außerhalb
+  werden umgeleitet) und hebt nur reine, nicht-fallende Berechnungen aus Blöcken
+  hoch, die alle Latches dominieren. Kandidaten sind `Const`, `Copy`, `Unary`,
+  `Binary` ohne `/` und `%` sowie `FrameAddr`/`GlobalAddr`/`LabelAddr`; Loads,
+  Stores, Calls, Bounds-Checks, Exits und Traps werden nie hochgehoben (keine
+  Alias-/Div0-Gefahr). Zusätzlich müssen Operanden schleifeninvariant, das Ziel
+  nur einmal in der Schleife definiert und nicht live-in am Header sein (Non-SSA-
+  Schutz gegen Reset-/Schlepp-Effekte).
+- **Globale Must-Propagation (`global_propagated`):** Vorwärts-Datenfluss mit
+  Schnitt der Vorgängerzustände über Grundblöcke für Konstanten und Kopien;
+  Definitionen invalidieren eigene und referenzierende Einträge. Damit werden
+  Werte über Blockgrenzen sichtbar, ohne bei unterschiedlichen Pfadwerten zu
+  raten.
+- **Sichere Bounds-Checks/Vergleiche (`bounds_removed`):** Konstante
+  `BoundsCheck(Imm(i), len)` mit `i < len` werden entfernt; out-of-range-Checks
+  bleiben als Trap erhalten. Vergleiche mit propagierten Konstanten faltet die
+  bestehende Fold-Stufe.
+- O2 bleibt Baseline (`ir_opt_stats is None`).
+
+### Messung O3 gegen O2 (IR-Backend, `opt_level` 2 vs. 3)
+| Ziel | Code O2 → O3 | Data O2 → O3 | dynamische Instruktionen O2 → O3 |
+|---|---:|---:|---:|
+| `fib` | 1.436 → 1.292 B (−144) | 232 → 232 B | 18.871 → 18.277 (−594) |
+| `sort` | 2.168 → 2.072 B (−96) | 572 → 572 B | 48.276 → 47.819 (−457) |
+| `calc` | 2.684 → 2.540 B (−144) | 772 → 772 B | 6.881 → 6.752 (−129) |
+| Kernel | 62.348 → 60.700 B (−1.648) | 89.848 → 89.848 B | 1.211.175 → 1.188.995 (−22.180) |
+
+Kernel-O3-Statistik: `cse_hits=203`, `global_propagated=195`,
+`licm_hoisted=199`, `bounds_removed=75`, 25 inlined Calls. Das Standard-Image
+(`tools/build.py --opt 1`, Stack-Backend) bleibt unverändert: Kernel 243.448 B,
+Image-SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
+### Tests
+- `test_ir_optimizer_licm_hoists_only_safe_invariants`: hoistet reine
+  Invarianten und abhängige Folgeberechnung in den Preheader; Div0, LoadGlobal,
+  BoundsCheck, StoreGlobal, Call, Invariante im bedingten Zweig und
+  Mehrfach-Definition einer Schleifenvariable bleiben in der Schleife.
+- `test_ir_optimizer_global_propagation_and_bounds`: kein Propagieren bei
+  unterschiedlichen Pfadkonstanten; Cross-Block-Konstanten/Kopien werden in
+  BoundsCheck/Vergleich propagiert, sicherer Check entfernt, Out-of-Range-Check
+  bleibt.
+- Alle 24 generierten Differentialprogramme laufen weiter über O1/O2/O3; `fib`,
+  `sort`, `calc` und Der Kernel-Boot-Vergleich O2/O3 sind grün.
+- Volle lokale Suite: **200/200 grün in 234,8 s**.
+- `TECHNICAL_DEBT.md` TD-03/TD-06 aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (O3-CSE/Inlining und mkfs-Hilfe)
 
 ### IR-Optimierer (`genesis/lang/ir_opt.py`, nur `opt_level >= 3`)
