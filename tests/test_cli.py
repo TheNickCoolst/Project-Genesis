@@ -255,6 +255,28 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("--ir-opt", r.stdout)
 
+    def test_unknown_subcommand_error_is_one_line_with_hint(self):
+        for args in (("bogus",), ("mkfs", "bogus")):
+            r = cli(*args)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertEqual(r.stdout, "", args)
+            lines = r.stderr.strip().splitlines()
+            self.assertEqual(len(lines), 1, (args, r.stderr))
+            self.assertIn("error:", lines[0])
+            self.assertIn("bogus", lines[0])
+            self.assertIn("genesis --help", lines[0])
+
+    def test_missing_argument_error_is_one_line_with_hint(self):
+        for args, missing in ((("run",), "file"), (("mkfs", "new"), "output")):
+            r = cli(*args)
+            self.assertEqual(r.returncode, 2, args)
+            self.assertEqual(r.stdout, "", args)
+            lines = r.stderr.strip().splitlines()
+            self.assertEqual(len(lines), 1, (args, r.stderr))
+            self.assertIn("error:", lines[0])
+            self.assertIn(missing, lines[0])
+            self.assertIn("genesis --help", lines[0])
+
     def test_build_manifest_matches_artifacts(self):
         manifest_path = ROOT / "build" / "manifest.json"
         image_path = ROOT / "build" / "genesis.img"
