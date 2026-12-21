@@ -2,87 +2,87 @@
   "opt_level": 1,
   "artifacts": {
     "kernel.gex": {
-      "bytes": 260036,
-      "code": 170104,
-      "data": 89892,
+      "bytes": 243448,
+      "code": 153564,
+      "data": 89848,
       "entry": "0x00010000",
-      "fnv1a": "0x4cab17d8"
+      "fnv1a": "0x0410cae1"
     },
     "apps/hello.gx": {
-      "bytes": 23716,
-      "code": 23316,
-      "data": 356,
-      "entry": "0x00305a4c",
+      "bytes": 2652,
+      "code": 2316,
+      "data": 300,
+      "entry": "0x00300844",
       "inode": 6,
-      "fnv1a": "0x4175b258",
-      "folded": 97
+      "fnv1a": "0xe6f788b6",
+      "folded": 8
     },
     "apps/calc.gx": {
-      "bytes": 28268,
-      "code": 27400,
-      "data": 828,
-      "entry": "0x003059f4",
+      "bytes": 8452,
+      "code": 7636,
+      "data": 772,
+      "entry": "0x00300cc0",
       "inode": 7,
-      "fnv1a": "0x329a7e3a",
-      "folded": 101
+      "fnv1a": "0x2bbec6e0",
+      "folded": 15
     },
     "apps/fib.gx": {
-      "bytes": 24432,
-      "code": 24108,
-      "data": 288,
-      "entry": "0x00305c48",
+      "bytes": 3448,
+      "code": 3184,
+      "data": 232,
+      "entry": "0x00300a8c",
       "inode": 8,
-      "fnv1a": "0xdc7de74c",
-      "folded": 98
+      "fnv1a": "0x044968b8",
+      "folded": 9
     },
     "apps/guess.gx": {
-      "bytes": 24604,
-      "code": 23864,
-      "data": 700,
-      "entry": "0x003059f4",
+      "bytes": 5444,
+      "code": 4756,
+      "data": 644,
+      "entry": "0x00300f50",
       "inode": 9,
-      "fnv1a": "0x934baacf",
-      "folded": 103
+      "fnv1a": "0x2124fac0",
+      "folded": 20
     },
     "apps/sort.gx": {
-      "bytes": 25016,
-      "code": 24396,
-      "data": 584,
-      "entry": "0x003059f4",
+      "bytes": 5564,
+      "code": 4948,
+      "data": 572,
+      "entry": "0x00300dfc",
       "inode": 10,
-      "fnv1a": "0x5e5b468f",
-      "folded": 101
+      "fnv1a": "0xbe7b7f83",
+      "folded": 19
     },
     "apps/monitor.gx": {
-      "bytes": 26288,
-      "code": 23972,
-      "data": 2272,
-      "entry": "0x003059f4",
+      "bytes": 6340,
+      "code": 4068,
+      "data": 2228,
+      "entry": "0x00300c34",
       "inode": 11,
-      "fnv1a": "0xf777d00e",
-      "folded": 111
+      "fnv1a": "0x2f786ae0",
+      "folded": 31
     },
     "apps/desktop.gx": {
-      "bytes": 41472,
-      "code": 38868,
-      "data": 2560,
-      "entry": "0x00308704",
+      "bytes": 18652,
+      "code": 16160,
+      "data": 2460,
+      "entry": "0x00302e50",
       "inode": 12,
-      "fnv1a": "0x9f634cef",
-      "folded": 119
+      "fnv1a": "0x40cfb056",
+      "folded": 27
     },
     "apps/shapes.gx": {
-      "bytes": 36924,
-      "code": 34624,
-      "data": 2268,
-      "entry": "0x003074e0",
+      "bytes": 11672,
+      "code": 9464,
+      "data": 2168,
+      "entry": "0x00301298",
       "inode": 13,
-      "fnv1a": "0x75c290d9",
-      "folded": 103
+      "fnv1a": "0xb6f6a8a8",
+      "folded": 11
     },
     "genesis.img": {
       "bytes": 1310720,
-      "sha256": "01590ee3ceeff509ac2d768f7d966fbe9193b3ae2901e09af855626af65d929c",
+      "sha256": "c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32",
       "fs_lba": 512,
       "fs_blocks": 2048,
       "block_size": 512,

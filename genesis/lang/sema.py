@@ -203,6 +203,9 @@ class Analyzer:
             self.info.intern_string(init)
             self.info.global_inits[decl.name] = ("string", init)
             return
+        if isinstance(init, CallExpr) and init.name == "fnptr" and typ == PTR:
+            self.info.global_inits[decl.name] = ("fnptr", init.fn_name)
+            return
         if not has_const or typ not in (INT, BOOL, PTR):
             raise _type_error(f"initializer of global '{decl.name}' must be a constant expression", decl)
         self.info.global_inits[decl.name] = ("scalar", int(value) & 0xFFFFFFFF)
