@@ -1,5 +1,50 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (CPU-Interpreter Hot-Path, TD-09)
+
+### Interpreter (`genesis/cpu.py`)
+- **Pre-Decode-Cache (`_icode`)** pro physischer Adresse (Opcode/Felder/Immediate
+  + Rohwort, Größenlimit 131.072 Einträge). Er wird bei `load_bytes`/`load_executable`,
+  `boot_disk`, `restore`, Blockgeräte-Reads, allen `write_u8/u16/u32` und Gast-Stores
+  (`sb/sh/sw`) invalidiert; beim Fetch wird zusätzlich das Rohwort verglichen, damit
+  auch direkte Änderungen an `m.ram[...]` sicher neu dekodiert werden. User-Window-
+  Übersetzung, MMIO-/Framebuffer-Zugriffe, Privilegienprüfungen, Fetch-Faults, Timer-
+  Interrupts und Tracing bleiben semantisch unverändert; Trace loggt auch gecachte
+  Befehle bei jeder Ausführung.
+- **Schnelle Ausführungspfade** für häufige Opcodes: `addi`, `lw`, `sw`, `add`, `movi`,
+  `beq`, `bne`, `jal`, `lbu`, `sb`, `mov`, `sub`, `mul`, `movhi`, `jalr`, `subi`, `lb`,
+  `lh`, `lhu`, `sh`, Immediates/Logik/Shifts/Vergleiche und weitere Branches. RAM-Zugriffe
+  laufen direkt (Kernel sowie User-Window/FB mit sicheren Bedingungen), sonst greift der
+  bestehende langsame Pfad für exakte Traps/MMIO. Div/Mod, Atomics, CSR/Syscall/Traps
+  bleiben generisch.
+- **Lokale Bindungen** in `step()`/`run()`, Timer-Check nur bei aktivem IE/Compare,
+  `run()` ohne totes Trace-`getattr` pro Schritt; schnellere Kernel-Pfade in
+  `read_u8/u16/u32`/`write_u8/u16/u32`.
+
+### Messung (gleiches O1-Image `c11880e7…af32`, `python3 -m tools.bench`)
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| CPU-Interpretation (best, 400.004 Schritte) | 0,805 Mio. Instr./s | **1,870 Mio. Instr./s** | +132,2 % (2,32×) |
+| CPU-Interpretation (Median) | 505,2 ms | **214,7 ms** | −57,5 % |
+| Boot bis Shell-`exit` | 2,073 s | **1,167 s** | −43,7 % |
+| Boot + `run fib.gx` | 2,644 s | **1,486 s** | −43,8 % |
+| Scheduler (2× `fib.gx`, Median) | 3,305 s | **1,823 s** | −44,9 % |
+| Debugger-Profil `fib.gx` | 0,450 Mio. Schritte/s | **0,581 Mio. Schritte/s** | +29,2 % |
+
+Deterministische Zyklen, `retired`, Scheduler-Zähler (103 Switches, 100 Timer-IRQs,
+1 Yield, 2 Programme) und Boot-Ausgabelängen sind identisch. Quellen:
+`build/benchmarks_before.json` und `build/benchmarks_after.json`.
+
+### Tests
+- `test_guest_self_modifying_sw_and_sb_invalidate_cache` (Self-Modification per `sw`
+  und `sb` nach Cache-Erwärmung), `test_host_writes_direct_ram_and_restore_invalidate_cache`
+  (`write_u32/u16/u8`, direkter RAM-Edit, `load_bytes`, `restore`),
+  `test_tracing_logs_cached_instructions_on_every_step`.
+- Volle lokale Suite: **203/203 grün in 144,2 s** (vorher 200/200 in 234,8 s;
+  Testausführung 140,9 s statt 231,5 s). Standard-Image unverändert: Kernel 243.448 B,
+  SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- `BENCHMARKS.md` Abschnitt 11 und `TECHNICAL_DEBT.md` TD-09 aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (O3-LICM und globale Propagation)
 
 ### IR-Optimierer (`genesis/lang/ir_opt.py`, nur `opt_level >= 3`)

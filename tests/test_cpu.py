@@ -904,5 +904,104 @@ class TestDevicesAndDeterminism(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+class TestDecodeCacheAndTracing(unittest.TestCase):
+    def test_guest_self_modifying_sw_and_sb_invalidate_cache(self):
+        m = run_assembly("""
+        _start:
+          movi a0, 0
+          la t1, target
+          call target
+          lw t2, 0(t1)
+          addi t2, t2, 4
+          sw t2, 0(t1)
+          call target
+          exit a0
+        target:
+          addi a0, a0, 1
+          ret
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.regs[1], 6)
+        self.assertEqual(m.exit_code, 6)
+
+        # A single-byte store into the immediate field must invalidate the
+        # cached decoded instruction too.
+        m = run_assembly("""
+        _start:
+          movi a0, 0
+          la t1, target
+          call target
+          movi t2, 5
+          sb t2, 0(t1)
+          call target
+          exit a0
+        target:
+          addi a0, a0, 1
+          ret
+        """)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.regs[1], 6)
+        self.assertEqual(m.exit_code, 6)
+
+    def test_host_writes_direct_ram_and_restore_invalidate_cache(self):
+        m = Machine(deterministic=True)
+        movi = isa.encode("movi", rd=1, imm=1)
+        exit0 = isa.encode("exit", rd=0)
+        m.load_bytes(0x10000, movi.to_bytes(4, "little") + exit0.to_bytes(4, "little"))
+
+        def run_one():
+            m.pc = 0x10000
+            m.halted = False
+            m.exit_code = None
+            self.assertTrue(m.step())
+
+        run_one()
+        self.assertEqual(m.regs[1], 1)  # warm/cache the decoded movi
+        m.write_u32(0x10000, isa.encode("movi", rd=1, imm=10))
+        run_one()
+        self.assertEqual(m.regs[1], 10)
+        m.write_u16(0x10000, 12)
+        run_one()
+        self.assertEqual(m.regs[1], 12)
+        m.write_u8(0x10000, 4)
+        run_one()
+        self.assertEqual(m.regs[1], 4)
+        # Direct mutation of the public ram bytearray is detected by the raw
+        # word stored in each decode-cache entry.
+        m.ram[0x10000] = 8
+        run_one()
+        self.assertEqual(m.regs[1], 8)
+        m.load_bytes(0x10000, isa.encode("movi", rd=1, imm=7).to_bytes(4, "little"))
+        run_one()
+        self.assertEqual(m.regs[1], 7)
+
+        snap = m.snapshot()
+        m.write_u32(0x10000, isa.encode("movi", rd=1, imm=9))
+        run_one()
+        self.assertEqual(m.regs[1], 9)
+        m.restore(snap)
+        run_one()
+        self.assertEqual(m.regs[1], 7)
+
+    def test_tracing_logs_cached_instructions_on_every_step(self):
+        m = run_assembly("""
+        _start:
+          movi a0, 0
+          movi a1, 3
+        loop:
+          addi a0, a0, 1
+          addi a1, a1, -1
+          bne a1, zero, loop
+          exit a0
+        """, trace=True)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, 3)
+        self.assertEqual(m.retired, 12)
+        self.assertEqual(len(m.trace_log), 12)
+        self.assertEqual(sum("bne" in line for line in m.trace_log), 3)
+        for line in m.trace_log:
+            self.assertRegex(line, r"^[0-9a-f]{8}: [0-9a-f]{8} ")
+
+
 if __name__ == "__main__":
     unittest.main()
