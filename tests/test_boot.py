@@ -272,6 +272,83 @@ class TestBootIntegration(unittest.TestCase):
         self.assertIn("ino  kind  size  name", listing)
         self.assertIn("out.txt", listing)
 
+    def test_shell_pipes(self):
+        big_lines = "".join(f"line{i:02d} abcdefghijklmno\n" for i in range(60))
+        script = (
+            "write a.txt one two\n"
+            "echo hello world | grep hello\n"
+            "echo alpha beta | grep -n beta\n"
+            "echo a b c | wc\n"
+            "echo hello | grep -c zzz\n"
+            "echo hello | grep -v hello\n"
+            "cat a.txt | cat\n"
+            "cat a.txt | grep two\n"
+            "cat a.txt | grep -v two\n"
+            "echo hello world | grep world > out.txt\n"
+            "cat out.txt\n"
+            "echo hello | grep h | wc\n"
+            "ls | tail 2\n"
+            "| grep x\n"
+            "echo hi |\n"
+            "echo hi | | wc\n"
+            "echo hi > out.txt | grep x\n"
+            "echo hi | grep\n"
+            "rm a.txt out.txt\n"
+            "edit big.txt\n"
+            + big_lines +
+            ".\n"
+            "cat big.txt big.txt | wc\n"
+            "rm big.txt\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        self.assertEqual(body_of("echo hello world | grep hello"), "hello world\n")
+        self.assertEqual(body_of("echo alpha beta | grep -n beta"), "1:alpha beta\n")
+        self.assertEqual(body_of("echo a b c | wc"),
+                         "stdin 6 chars 3 words 1 lines 28 bytes\n")
+        self.assertEqual(body_of("echo hello | grep -c zzz"), "0\n")
+        self.assertEqual(body_of("echo hello | grep -v hello"), "grep: no match\n")
+        self.assertEqual(body_of("cat a.txt | cat"), "one two")
+        self.assertEqual(body_of("cat a.txt | grep two"), "one two\n")
+        self.assertEqual(body_of("cat a.txt | grep -v two"), "grep: no match\n")
+        self.assertEqual(body_of("echo hello world | grep world > out.txt"), "")
+        self.assertEqual(body_of("cat out.txt"), "hello world\n")
+        self.assertEqual(body_of("echo hello | grep h | wc"),
+                         "stdin 6 chars 1 words 1 lines 28 bytes\n")
+        tail_body = body_of("ls | tail 2")
+        tail_lines = tail_body.splitlines()
+        self.assertEqual(len(tail_lines), 2, msg=tail_body)
+        self.assertIn("a.txt", tail_body)
+        self.assertIn("out.txt", tail_body)
+        self.assertEqual(body_of("| grep x"), "pipe: missing command\n")
+        self.assertEqual(body_of("echo hi |"), "pipe: missing command\n")
+        self.assertEqual(body_of("echo hi | | wc"), "pipe: missing command\n")
+        self.assertEqual(body_of("echo hi > out.txt | grep x"),
+                         "pipe: redirect not supported before |\n")
+        self.assertEqual(body_of("echo hi | grep"),
+                         "usage: grep [-n|-c|-v] <text> <file>\n")
+        self.assertEqual(body_of("cat big.txt big.txt | wc"), "pipe: output too large\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {entry["name"] for entry in fs.list_dir()}
+        for gone in ("a.txt", "out.txt", "big.txt"):
+            self.assertNotIn(gone, names)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: Pipes `|`)
+
+### Shell (`os/shell.gen`)
+- **Pipes `cmd1 | cmd2`:** die Ausgabe von `cmd1` wird in einem Puffer (maximal
+  2047 Zeichen) gesammelt und an `cmd2` geleitet. Mehrere Stufen (`a | b | c`)
+  funktionieren. Rechts lesen `grep`, `wc`, `head`, `tail` und `cat` aus der Pipe,
+  wenn kein Dateiname folgt; `-` als Dateiname liest ebenfalls die Pipe. Eine
+  Umleitung rechts (`cmd1 | grep x > file`) funktioniert.
+- **Fehlerfälle:** `pipe: missing command` bei leerem Kommando vor oder nach `|`;
+  `pipe: output too large` über 2047 Zeichen;
+  `pipe: redirect not supported before |` für `cmd > file | cmd2`.
+- `wc` zeigt bei Pipe-Eingabe die Zeile `stdin N chars N words N lines N bytes`.
+  Help-Texte um Pipes ergänzt.
+
+### Tests
+- Neuer Boot-Test `test_shell_pipes`: Pipes zu `grep` (mit `-n`, `-c`, `-v`),
+  `wc`, `tail` und `cat`, Kette `echo | grep | wc`, Pipe mit Umleitung, alle
+  Fehlerfälle inklusive Puffer-Limit (2600+ Zeichen), Dateiinhalte und `fsck`.
+- Volle lokale Suite nach dieser Änderung: 181/181 grün in 227,5 s
+  (inklusive Manifest-Test).
+- Kernel 203.748 B (Code 124.444, Daten 79.268); Image-SHA256
+  `df595c63e70247c16ae14fa916431c1cb97cf561fcb04433fc96fe078c9f1063`.
+
 ## Unveröffentlicht — 21.12.2026 (Shell: `which`, Umleitung `>` und `>>`)
 
 ### Shell (`os/shell.gen`, `lib/std.gen`, `os/proc.gen`)
