@@ -255,6 +255,53 @@ class TestCLI(unittest.TestCase):
         self.assertIn("examples:", r.stdout)
         self.assertIn("genesis test --json build/test_results.json", r.stdout)
 
+    def test_test_filter_selects_matching_tests(self):
+        r = cli("test", "--no-build", "--pattern", "test_runner.py",
+                "--filter", "test_list_discovers_without_running")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("1 passed", r.stdout)
+        self.assertIn("1 total", r.stdout)
+        r = cli("test", "--no-build", "--pattern", "test_runner.py",
+                "--filter", "test_list", "--list")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(),
+                         "test_runner.TestTestRunner.test_list_discovers_without_running")
+        r = cli("test", "--no-build", "--pattern", "test_runner.py",
+                "--filter", "no_such_test_name", "--list")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no tests match filter", r.stderr)
+
+    def test_doctor_reports_environment_and_artifacts(self):
+        r = cli("doctor")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for marker in ("[ok] python:", "[ok] source files:", "[ok] isa spec:",
+                       "[ok] build artifacts:", "doctor: all checks passed"):
+            self.assertIn(marker, r.stdout)
+        r = cli("doctor", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        report = json.loads(r.stdout)
+        self.assertTrue(report["ok"])
+        self.assertEqual([c["name"] for c in report["checks"]],
+                         ["python", "source files", "isa spec", "build artifacts",
+                          "build directory writable"])
+        self.assertTrue(all(c["ok"] for c in report["checks"]))
+
+    def test_stats_reports_sources_tests_and_build(self):
+        r = cli("stats")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("GENESIS stats", r.stdout)
+        for name in ("python", "tools", "tests", "guest", "docs", "build"):
+            self.assertIn(f"  {name}", r.stdout)
+        self.assertIn("genesis.img", r.stdout)
+        r = cli("stats", "--json")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        stats = json.loads(r.stdout)
+        self.assertGreater(stats["python"]["files"], 0)
+        self.assertGreater(stats["python"]["lines"], 0)
+        self.assertGreater(stats["tests"]["test_functions"], 100)
+        self.assertGreater(stats["build"]["image_bytes"], 0)
+        self.assertEqual(stats["build"]["apps"], 8)
+
     def test_help_shows_usage_examples(self):
         r = cli("--help")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -330,7 +377,7 @@ class TestCLI(unittest.TestCase):
             self.assertNotIn("mkfs_args", r.stdout)
             r = cli("test", "--help")
             self.assertEqual(r.returncode, 0, r.stderr)
-            for flag in ("--no-build", "--list", "--failfast"):
+            for flag in ("--no-build", "--list", "--failfast", "--filter"):
                 self.assertIn(flag, r.stdout)
             r = cli("test", "--list", "--pattern", "test_cli.py")
             self.assertEqual(r.returncode, 0, r.stderr)

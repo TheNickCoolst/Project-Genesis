@@ -143,6 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run GENESIS tests")
     parser.add_argument("--json", help="write machine-readable results to this path")
     parser.add_argument("--pattern", default="test_*.py")
+    parser.add_argument("--filter", help="only run tests whose full name contains this text")
     parser.add_argument("--fast", action="store_true", help="skip long GUI/3D rendering tests")
     parser.add_argument("--no-build", action="store_true", help="do not rebuild stale disk image")
     parser.add_argument("--list", action="store_true", help="list discovered tests and exit")
@@ -157,6 +158,13 @@ def main(argv: list[str] | None = None) -> int:
 
     loader = unittest.TestLoader()
     suite = loader.discover(str(ROOT / "tests"), pattern=args.pattern, top_level_dir=str(ROOT))
+    if args.filter:
+        needle = args.filter.lower()
+        selected = [test for test in iter_tests(suite) if needle in test.id().lower()]
+        if not selected:
+            print(f"no tests match filter {args.filter!r}", file=sys.stderr)
+            return 1
+        suite = unittest.TestSuite(selected)
     if args.list:
         for test in iter_tests(suite):
             name = test.id()

@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: CLI-Trio)
+
+### CLI, Test-Runner und Tests
+- `genesis test --filter TEXT` führt nur Tests aus, deren vollständiger Name `TEXT`
+  enthält (Groß-/Kleinschreibung egal); `--list` filtert ebenfalls. Kein Treffer
+  liefert Exit-Code 1 mit `no tests match filter ...`.
+- Neuer Befehl `genesis doctor [--json]`: prüft Python-Version, Pflichtdateien,
+  ISA-Spezifikation, Build-Artefakte (Größe und SHA256 gegen `manifest.json`) und
+  Schreibbarkeit des Build-Ordners; Exit-Code 1 bei Problemen.
+- Neuer Befehl `genesis stats [--json]`: zählt Dateien/Zeilen für Python-Paket,
+  Werkzeuge, Tests (inkl. Testfunktionen), Gastquellen und Dokumente sowie Größe von
+  Image/Kernel und Anzahl der Apps.
+- Drei neue CLI-Tests (`test_test_filter_selects_matching_tests`,
+  `test_doctor_reports_environment_and_artifacts`,
+  `test_stats_reports_sources_tests_and_build`); `--filter` steht in der Test-Hilfe.
+- Neues Sprint-Backlog `SPRINT_100.md` mit 100 ausgewählten offenen Ideen;
+  Ideen 403, 407 und 408 sind umgesetzt.
+- Kein Emulator-/Kernel-Code geändert; Standard-Image unverändert.
+
 ## Unveröffentlicht — 21.12.2026 (Cloud-CI: vollständige Tests)
 
 ### CI und Automatik

@@ -29,7 +29,7 @@ python3 -m genesis boot build/genesis.img
 python3 -m genesis boot build/genesis.img \
   --input "run desktop.gx\nexit\n" --frame build/desktop.png
 
-# 4. Automatisierte Tests (237 Tests; --fast überspringt die langen GUI-Frames)
+# 4. Automatisierte Tests (240 Tests; --fast überspringt die langen GUI-Frames)
 python3 -m genesis test --json build/test_results.json
 
 # 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
@@ -64,6 +64,9 @@ python3 -m genesis debug prog.gex          # interaktiver Debugger
 python3 -m genesis profile prog.gex --json build/profile.json
 python3 -m genesis info build/genesis.img  # GEX1/GENO1/GFS1/Disk-Image
 python3 -m genesis fsck build/genesis.img
+python3 -m genesis doctor                  # toolchain and build artifacts check
+python3 -m genesis stats --json            # source, test and build statistics
+python3 -m genesis test --list --filter desktop  # filter tests by name
 python3 -m genesis isa-doc -o build/isa_reference.md
 python3 tools/mkfs.py --help
 ```
@@ -87,7 +90,7 @@ python3 tools/mkfs.py --help
 | GFS1-Dateisystem + fsck/mkfs | implementiert, getestet | `os/fs.gen`, `tools/mkfs.py`, 21 FS-Tests |
 | Shell (31 Befehle) + 8 native Apps im User-Modus | implementiert, getestet | `os/shell.gen`, `apps/` |
 | GUI/Framebuffer + Desktop-Demo + 3D-Demo | Demo implementiert, getestet | `lib/gfx.gen`, `apps/desktop.gen`, `apps/shapes.gen` |
-| Debugger, Profiler, Test-Runner, Benchmarks | implementiert, getestet | `genesis/debug.py`, `tools/test_runner.py`, `tools/bench.py` |
+| Debugger, Profiler, Test-Runner (`--filter`), `doctor`/`stats`, Benchmarks | implementiert, getestet | `genesis/debug.py`, `genesis/__main__.py`, `tools/test_runner.py`, `tools/bench.py` |
 | Threads, MLFQ/Fairness, MMU/Paging, Heap-Koaleszenz/`realloc` | **nicht implementiert** | Entwürfe in `KERNEL_DESIGN.md`, `ROADMAP.md` |
 | Netzwerk, Paketverwaltung, IDE, DB, Hardware-Verilog | **nicht implementiert** | Entwürfe in `NETWORK_DESIGN.md`, `ROADMAP.md` |
 | Self-Hosting-Compiler | **nicht implementiert** | erreicht Stage 0/1, nicht Stage 2–5 |
@@ -111,7 +114,7 @@ os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen au
 apps/               8 native Anwendungen in Genesis
 spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
 tools/              build.py, mkfs.py, package.py, coverage.py, test_runner.py, bench.py, sync_doc_counts.py
-tests/              237 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+tests/              240 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
 build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
 ```
 

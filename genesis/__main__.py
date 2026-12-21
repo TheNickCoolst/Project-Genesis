@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -447,6 +450,8 @@ def cmd_test(args) -> int:
         argv += ["--json", args.output]
     if args.pattern:
         argv += ["--pattern", args.pattern]
+    if args.filter:
+        argv += ["--filter", args.filter]
     if args.fast:
         argv += ["--fast"]
     if args.list_tests:
@@ -456,6 +461,115 @@ def cmd_test(args) -> int:
     if args.failfast:
         argv += ["--failfast"]
     return runner_main(argv)
+
+
+def _doctor_checks() -> list[tuple[str, bool, str]]:
+    checks: list[tuple[str, bool, str]] = []
+    py_ok = sys.version_info >= (3, 10)
+    checks.append(("python", py_ok, f"Python {sys.version.split()[0]} (minimum 3.10)"))
+    required = (
+        "genesis/__main__.py", "genesis/cpu.py", "spec/isa.json", "lib/std.gen",
+        "os/boot.asm", "os/kernel.gen", "apps/hello.gen", "tools/build.py", "tests/test_boot.py",
+    )
+    missing = [rel for rel in required if not (ROOT / rel).is_file()]
+    checks.append(("source files", not missing,
+                   "all required files present" if not missing
+                   else "missing: " + ", ".join(missing)))
+    try:
+        spec = json.loads((ROOT / "spec" / "isa.json").read_text(encoding="utf-8"))
+        ok = isinstance(spec.get("instructions"), list) and bool(spec["instructions"])
+        checks.append(("isa spec", ok, f"{len(spec.get('instructions', []))} instructions"))
+    except (OSError, ValueError, AttributeError) as exc:
+        checks.append(("isa spec", False, str(exc)))
+    image = ROOT / "build" / "genesis.img"
+    manifest_path = ROOT / "build" / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = image.read_bytes()
+        entry = manifest["artifacts"]["genesis.img"]
+        ok = (entry["bytes"] == len(data)
+              and entry["sha256"] == hashlib.sha256(data).hexdigest())
+        detail = (f"genesis.img {len(data)} bytes, sha256 verified" if ok
+                  else "build/genesis.img does not match build/manifest.json")
+        checks.append(("build artifacts", ok, detail))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        checks.append(("build artifacts", False,
+                       f"missing or invalid build artifacts ({exc}); run 'python3 -m genesis build'"))
+    build_dir = ROOT / "build"
+    writable = build_dir.is_dir() and os.access(build_dir, os.W_OK)
+    checks.append(("build directory writable", writable, str(build_dir)))
+    return checks
+
+
+def cmd_doctor(args) -> int:
+    checks = _doctor_checks()
+    ok = all(item[1] for item in checks)
+    if getattr(args, "json", False):
+        print(json.dumps({"ok": ok, "checks": [
+            {"name": name, "ok": passed, "detail": detail} for name, passed, detail in checks
+        ]}, indent=2, sort_keys=True))
+    else:
+        for name, passed, detail in checks:
+            print(f"[{'ok' if passed else 'FAIL'}] {name}: {detail}")
+        print("doctor: " + ("all checks passed" if ok else "problems found"))
+    return 0 if ok else 1
+
+
+def _line_stats(patterns: tuple[str, ...]) -> dict[str, int]:
+    files = sorted({path for pattern in patterns for path in ROOT.glob(pattern)
+                    if path.is_file() and "__pycache__" not in path.parts})
+    lines = 0
+    for path in files:
+        try:
+            lines += len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            pass
+    return {"files": len(files), "lines": lines}
+
+
+def _stats_document() -> dict:
+    tests = _line_stats(("tests/**/*.py",))
+    test_files = [path for path in (ROOT / "tests").rglob("*.py")
+                  if path.is_file() and "__pycache__" not in path.parts]
+    test_functions = 0
+    for path in test_files:
+        try:
+            test_functions += len(re.findall(r"^\s*def test_", path.read_text(encoding="utf-8", errors="replace"),
+                                            re.MULTILINE))
+        except OSError:
+            pass
+    tests["test_functions"] = test_functions
+    image = ROOT / "build" / "genesis.img"
+    kernel = ROOT / "build" / "kernel.gex"
+    apps = list((ROOT / "build" / "apps").glob("*.gx"))
+    return {
+        "python": _line_stats(("genesis/**/*.py",)),
+        "tools": _line_stats(("tools/**/*.py",)),
+        "tests": tests,
+        "guest": _line_stats(("os/*", "apps/*.gen", "lib/*.gen")),
+        "docs": _line_stats(("*.md",)),
+        "build": {
+            "image_bytes": image.stat().st_size if image.is_file() else 0,
+            "kernel_bytes": kernel.stat().st_size if kernel.is_file() else 0,
+            "apps": len(apps),
+        },
+    }
+
+
+def cmd_stats(args) -> int:
+    stats = _stats_document()
+    if getattr(args, "json", False):
+        print(json.dumps(stats, indent=2, sort_keys=True))
+        return 0
+    print("GENESIS stats")
+    for name in ("python", "tools", "tests", "guest", "docs"):
+        item = stats[name]
+        extra = f", {item['test_functions']} test functions" if "test_functions" in item else ""
+        print(f"  {name:<8} {item['files']} files, {item['lines']} lines{extra}")
+    build = stats["build"]
+    print(f"  build    genesis.img {build['image_bytes']} bytes, "
+          f"kernel.gex {build['kernel_bytes']} bytes, {build['apps']} apps")
+    return 0
 
 
 def cmd_fsck(args) -> int:
@@ -611,7 +725,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help="list discovered tests without running them")
     sp.add_argument("--no-build", action="store_true", help="do not rebuild a stale disk image")
     sp.add_argument("--failfast", action="store_true", help="stop after the first test failure")
+    sp.add_argument("--filter", help="only run tests whose full name contains this text")
     sp.set_defaults(func=cmd_test)
+
+    sp = _add_subparser(sub, "doctor", "check the local toolchain and build artifacts",
+                        "genesis doctor --json")
+    sp.add_argument("--json", action="store_true", help="print check results as JSON")
+    sp.set_defaults(func=cmd_doctor)
+
+    sp = _add_subparser(sub, "stats", "show source, test, docs and build statistics",
+                        "genesis stats --json")
+    sp.add_argument("--json", action="store_true", help="print statistics as JSON")
+    sp.set_defaults(func=cmd_stats)
     return p
 
 
