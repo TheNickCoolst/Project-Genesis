@@ -1988,6 +1988,107 @@ class TestBootIntegration(unittest.TestCase):
         self.assertIn("heapfree: true true true true true", out3)
         self.assertIn("[program returned 0]", out3)
 
+    def test_heap_coalesce_split_calloc_stats(self):
+        app = compile_guest('''
+        use std;
+        var st: [int; 4];
+        fn main() -> int {
+            let mut base: int = heap_init();
+            heap_stats(addr(st));
+            let mut init_ok: bool = st[0] == 0 && st[1] == 0 && st[2] == 0 && st[3] == 0;
+            let mut a: ptr = heap_alloc(16);
+            let mut b: ptr = heap_alloc(32);
+            let mut c: ptr = heap_alloc(16);
+            let mut ra: int = raw(a);
+            let mut rb: int = raw(b);
+            let mut rc: int = raw(c);
+            heap_stats(addr(st));
+            let mut alloc_ok: bool = st[0] == 0 && st[1] == 64 && st[2] == 0 && st[3] == 3;
+            write32(ra, 0x11);
+            write32(rb, 0x22);
+            write32(rc, 0x33);
+            heap_free(a);
+            heap_stats(addr(st));
+            let mut one_ok: bool = st[0] == 16 && st[1] == 48 && st[2] == 1 && st[3] == 2;
+            heap_free(b);
+            heap_stats(addr(st));
+            let mut merge_ok: bool = st[0] == 56 && st[1] == 16 && st[2] == 1 && st[3] == 1;
+            heap_free(c);
+            heap_stats(addr(st));
+            let mut free_ok: bool = st[0] == 80 && st[1] == 0 && st[2] == 1 && st[3] == 0;
+            heap_free(c);
+            heap_stats(addr(st));
+            let mut double_ok: bool = st[0] == 80 && st[1] == 0 && st[2] == 1 && st[3] == 0;
+            let mut d: ptr = heap_calloc(32);
+            let mut calloc_ok: bool = raw(d) == ra && read32(ra) == 0 && read32(ra + 28) == 0;
+            heap_stats(addr(st));
+            let mut split_ok: bool = st[0] == 40 && st[1] == 32 && st[2] == 1 && st[3] == 1;
+            write32(ra, 0xABCD);
+            write32(ra + 28, 0x1234);
+            heap_free(d);
+            heap_stats(addr(st));
+            let mut remerge_ok: bool = st[0] == 80 && st[1] == 0 && st[2] == 1 && st[3] == 0;
+            let mut e: ptr = heap_calloc(32);
+            let mut reuse_ok: bool = raw(e) == ra && read32(ra) == 0 && read32(ra + 28) == 0;
+            heap_free(e);
+
+            heap_init();
+            let mut f1: ptr = heap_alloc(32);
+            let mut f2: ptr = heap_alloc(32);
+            let mut f3: ptr = heap_alloc(32);
+            let mut rf1: int = raw(f1);
+            heap_free(f2);
+            heap_free(f1);
+            let mut m1: ptr = heap_alloc(64);
+            let mut fwd_ok: bool = raw(m1) == rf1 && read32(rf1) == 0;
+            heap_free(f3);
+            heap_free(m1);
+            let mut m2: ptr = heap_alloc(88);
+            let mut triple_ok: bool = raw(m2) == rf1 && read32(rf1) == 0;
+
+            heap_init();
+            let mut g1: ptr = heap_alloc(32);
+            let mut g2: ptr = heap_alloc(32);
+            let mut g3: ptr = heap_alloc(32);
+            let mut rg1: int = raw(g1);
+            heap_free(g1);
+            heap_free(g2);
+            let mut m3: ptr = heap_alloc(64);
+            let mut bwd_ok: bool = raw(m3) == rg1 && read32(rg1) == 0;
+            heap_free(g3);
+            heap_free(m3);
+
+            let mut oom: ptr = heap_alloc(300000);
+            let mut oom_ok: bool = raw(oom) == 0;
+            let mut after: ptr = heap_alloc(16);
+            let mut after_ok: bool = raw(after) != 0 && read32(raw(after)) == 0;
+            heap_free(after);
+            heap_stats(addr(st));
+            let mut oom_stats_ok: bool = st[1] == 0 && st[3] == 0;
+            puts("heapstats: "); print_bool(init_ok); putc(32); print_bool(alloc_ok);
+            putc(32); print_bool(one_ok); putc(32); print_bool(merge_ok); putc(32);
+            print_bool(free_ok); putc(32); print_bool(double_ok); println();
+            puts("heapcalloc: "); print_bool(calloc_ok); putc(32); print_bool(split_ok);
+            putc(32); print_bool(remerge_ok); putc(32); print_bool(reuse_ok); println();
+            puts("heapmerge: "); print_bool(fwd_ok); putc(32); print_bool(triple_ok);
+            putc(32); print_bool(bwd_ok); println();
+            puts("heapoom: "); print_bool(oom_ok); putc(32); print_bool(after_ok);
+            putc(32); print_bool(oom_stats_ok); println();
+            return 0;
+        }
+        ''')
+        disk = disk_with_apps({"heap2.gx": app})
+        m = boot("run heap2.gx\nexit\n", disk=disk, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1500:])
+        self.assertEqual(m.exit_code, 0, msg=out[-1500:])
+        self.assertEqual(out.count("KERNEL PANIC"), 0)
+        self.assertIn("heapstats: true true true true true true\n", out)
+        self.assertIn("heapcalloc: true true true true\n", out)
+        self.assertIn("heapmerge: true true true\n", out)
+        self.assertIn("heapoom: true true true\n", out)
+        self.assertIn("[program returned 0]", out)
+
     @unittest.skipIf(FAST, "GUI framebuffer rendering is skipped in --fast mode")
     def test_desktop_gui_renders_native_framebuffer(self):
         m = boot("run desktop.gx\nexit\n", max_steps=40_000_000)
