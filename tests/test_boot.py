@@ -824,6 +824,139 @@ class TestBootIntegration(unittest.TestCase):
         for gone in ("src", "dst", "cdir"):
             self.assertNotIn(gone, names)
 
+    def test_shell_seq_printf_and_source(self):
+        chain_cmds = ""
+        for i in range(8):
+            chain_cmds += f"edit d/f{i}.sh\nsource d/f{i + 1}.sh\n.\n"
+        chain_cmds += "edit d/f8.sh\necho depth-end\n.\n"
+        script = (
+            "seq 3\n"
+            "seq 2 5\n"
+            "seq 1 2 7\n"
+            "seq 5 -2 1\n"
+            "seq 3 1\n"
+            "seq 1 0 3\n"
+            "seq\n"
+            "seq 1 2 3 4\n"
+            "seq abc\n"
+            "seq 1 2 1000\n"
+            "seq 3 | grep 2\n"
+            "seq 3 > nums.txt\n"
+            "cat nums.txt\n"
+            "printf %s-%d hello 42\n"
+            "printf %d\\n 7\n"
+            "printf [%x] 255\n"
+            "printf %d-%x-%s 10 255 hi\n"
+            "printf <%c> abc\n"
+            "printf 100%%\n"
+            "printf %s-%d only\n"
+            "printf %d abc\n"
+            "printf\n"
+            "printf %q x\n"
+            "printf %s\\n hello > fmt.txt\n"
+            "cat fmt.txt\n"
+            "mkdir d\n"
+            "mkdir sd\n"
+            "edit d/inner.sh\n"
+            "echo inner-ok\n"
+            ".\n"
+            "edit d/lib.sh\n"
+            "set shared hello\n"
+            "echo lib $shared\n"
+            "source d/inner.sh\n"
+            ".\n"
+            "source d/lib.sh\n"
+            "echo $shared\n"
+            "sh d/lib.sh\n"
+            "source\n"
+            "source missing.sh\n"
+            "source sd\n"
+            "edit d/a.sh\n"
+            "source d/b.sh\n"
+            ".\n"
+            "edit d/b.sh\n"
+            "source d/a.sh\n"
+            ".\n"
+            "source d/a.sh\n"
+            "echo after-cycle\n"
+            + chain_cmds +
+            "source d/f0.sh\n"
+            "echo after-depth\n"
+            "which seq\n"
+            "which printf\n"
+            "which source\n"
+            "rm d/inner.sh d/lib.sh d/a.sh d/b.sh\n"
+            "rm d/f0.sh d/f1.sh d/f2.sh d/f3.sh d/f4.sh\n"
+            "rm d/f5.sh d/f6.sh d/f7.sh d/f8.sh\n"
+            "rmdir d sd\n"
+            "rm nums.txt fmt.txt\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=30_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        self.assertEqual(body_of("seq 3"), "1\n2\n3\n")
+        self.assertEqual(body_of("seq 2 5"), "2\n3\n4\n5\n")
+        self.assertEqual(body_of("seq 1 2 7"), "1\n3\n5\n7\n")
+        self.assertEqual(body_of("seq 5 -2 1"), "5\n3\n1\n")
+        self.assertEqual(body_of("seq 3 1"), "")
+        seq_usage = "usage: seq <last> | seq <first> <last> | seq <first> <step> <last>\n"
+        self.assertEqual(body_of("seq 1 0 3"), "seq: step must not be zero\n")
+        self.assertEqual(body_of("seq"), seq_usage)
+        self.assertEqual(body_of("seq 1 2 3 4"), seq_usage)
+        self.assertEqual(body_of("seq abc"), "seq: invalid number: abc\n")
+        self.assertEqual(body_of("seq 1 2 1000"),
+                         "seq: range too large (max 256)\n")
+        self.assertEqual(body_of("seq 3 | grep 2"), "2\n")
+        self.assertEqual(body_of("seq 3 > nums.txt"), "")
+        self.assertEqual(body_of("cat nums.txt"), "1\n2\n3\n")
+        self.assertEqual(body_of("printf %s-%d hello 42"), "hello-42")
+        self.assertEqual(body_of("printf %d\\n 7"), "7\n")
+        self.assertEqual(body_of("printf [%x] 255"), "[ff]")
+        self.assertEqual(body_of("printf %d-%x-%s 10 255 hi"), "10-ff-hi")
+        self.assertEqual(body_of("printf <%c> abc"), "<a>")
+        self.assertEqual(body_of("printf 100%%"), "100%")
+        self.assertEqual(body_of("printf %s-%d only"), "only-0")
+        self.assertEqual(body_of("printf %d abc"), "0")
+        self.assertEqual(body_of("printf"), "usage: printf <format> [args...]\n")
+        self.assertEqual(body_of("printf %q x"), "%q")
+        self.assertEqual(body_of("printf %s\\n hello > fmt.txt"), "")
+        self.assertEqual(body_of("cat fmt.txt"), "hello\n")
+        self.assertEqual(body_of("source d/lib.sh"), "lib hello\ninner-ok\n")
+        self.assertEqual(body_of("echo $shared"), "hello\n")
+        self.assertEqual(body_of("sh d/lib.sh"), "lib hello\ninner-ok\n")
+        self.assertEqual(body_of("source"), "usage: source <script>\n")
+        self.assertEqual(body_of("source missing.sh"),
+                         "source: not found: missing.sh\n")
+        self.assertEqual(body_of("source sd"), "source: not a file: sd\n")
+        self.assertEqual(body_of("source d/a.sh"),
+                         "source: cycle detected: d/a.sh\n")
+        self.assertEqual(body_of("echo after-cycle"), "after-cycle\n")
+        self.assertEqual(body_of("source d/f0.sh"),
+                         "source: too deep (cycle?)\n")
+        self.assertEqual(body_of("echo after-depth"), "after-depth\n")
+        self.assertEqual(body_of("which seq"), "seq: shell builtin\n")
+        self.assertEqual(body_of("which printf"), "printf: shell builtin\n")
+        self.assertEqual(body_of("which source"), "source: shell builtin\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        names = {entry["name"] for entry in fs.list_dir()}
+        for gone in ("nums.txt", "fmt.txt", "sd", "d"):
+            self.assertNotIn(gone, names)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

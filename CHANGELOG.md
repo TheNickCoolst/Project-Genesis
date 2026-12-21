@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: seq, printf und source)
+
+### Shell (`os/shell.gen`)
+- **`seq` `#10`:** `seq <last>`, `seq <first> <last>` und
+  `seq <first> <step> <last>` geben Zahlenfolgen aus (eine Zahl pro Zeile).
+  Negative Schritte sind erlaubt. Fehler: `seq: step must not be zero`,
+  `seq: invalid number: <arg>`, `seq: range too large (max 256)` und Usage.
+- **`printf` `#11`:** `printf <format> [args...]` unterstützt `%s`, `%d`,
+  `%x`, `%c` und `%%` sowie die Escapes `\n`, `\t` und `\\`. Fehlende
+  Argumente ergeben leer (`%s`) oder `0` (`%d`, `%x`); ungültige Zahlen ergeben
+  `0`; unbekannte Formatcodes werden wörtlich ausgegeben.
+- **`source` `#15`:** `source <script>` führt ein Skript in der aktuellen Shell
+  aus, Variablen bleiben erhalten. Guard: max. Tiefe 8 und Zyklusprüfung über
+  den Namen (`source: cycle detected: <name>`, `source: too deep (cycle?)`).
+  Weitere Fehler: Usage, `source: not found: <name>`, `source: not a file:
+  <name>`, `source: script too large`. Jede Tiefe speichert Pfad und Zeilen-
+  offset; die Datei wird pro Zeile neu geladen, damit verschachtelte Aufrufe
+  die äußere Position nicht zerstören. `sh` nutzt denselben Loader.
+- `which` kennt `seq`, `printf` und `source` als `shell builtin`; Help ergänzt.
+
+### Tests
+- Neuer Boot-Test `test_shell_seq_printf_and_source`: alle `seq`-Formen und
+  Fehler, Pipes/Umleitung, `printf`-Formatcodes/Escapes/Fehlerfälle, `source`
+  mit Variablen-Persistenz, verschachteltem Aufruf, `sh`, fehlender Datei,
+  Verzeichnis, direkter Zyklus (`a.sh` ↔ `b.sh`) und Tiefenlimit über 9
+  Dateien, `which`, `fsck`.
+- Volle lokale Suite nach dieser Änderung: 186/186 grün in 278,3 s.
+- Kernel 260.888 B (Code 162.696, Daten 98.152); Image-SHA256
+  `45fdd26767fdc252f58743c1491911ad5a3a6c55eb2062cb43ac60b608ebf134`.
+
 ## Unveröffentlicht — 21.12.2026 (Shell: which-Arten, rmdir und echtes rename)
 
 ### Shell und Dateisystem (`os/shell.gen`, `os/fs.gen`)
