@@ -307,6 +307,15 @@ class TestCLI(unittest.TestCase):
             self.assertIn(missing, lines[0])
             self.assertIn("genesis --help", lines[0])
 
+    def test_build_check_reproducible_option(self):
+        r = subprocess.run(
+            [sys.executable, "tools/build.py", "--opt", "1", "--check-reproducible"],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[build] reproducible: ", r.stdout)
+        self.assertIn("(2 identical builds, opt 1)", r.stdout)
+        self.assertIn("c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32", r.stdout)
+
     def test_build_manifest_matches_artifacts(self):
         manifest_path = ROOT / "build" / "manifest.json"
         image_path = ROOT / "build" / "genesis.img"
@@ -314,6 +323,8 @@ class TestCLI(unittest.TestCase):
             self.skipTest("build artifacts not present")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertIn(manifest["opt_level"], (0, 1, 2, 3))
+        for key in ("python", "implementation", "system", "machine"):
+            self.assertTrue(manifest["host"][key])
         data = image_path.read_bytes()
         entry = manifest["artifacts"]["genesis.img"]
         self.assertEqual(entry["bytes"], len(data))
