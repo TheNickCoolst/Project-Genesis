@@ -1,5 +1,58 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (O3-CSE/Inlining und mkfs-Hilfe)
+
+### IR-Optimierer (`genesis/lang/ir_opt.py`, nur `opt_level >= 3`)
+- **Lokale Block-CSE:** Pro Basisblock werden reine Wertoperationen
+  (`Binary`, `Unary`, `FrameAddr`, `GlobalAddr`, `LabelAddr`) über einen
+  Schlüssel zusammengeführt; kommutative Operanden werden normalisiert.
+  Non-SSA-Invalidierung entfernt Treffer, sobald ein Operand oder Ziel-Register
+  neu definiert wird. Loads, Stores, Calls und Traps werden nicht als CSE-Wert
+  behandelt. Neue Statistik `cse_hits`.
+- **Inlining kleiner reiner Blattfunktionen:** Kandidaten haben höchstens 24
+  IR-Instruktionen und 6 Blöcke, keine Calls, keine Stores, keine Frame- oder
+  Exit/Trap-Operationen (nur lesende Speicherzugriffe sind erlaubt, weil der
+  eingebettete Body exakt am Call-Ort läuft). Call-Sites werden mit frischen
+  Blöcken/Vregs geklont, Parameter direkt gebunden und Returns in eine
+  Fortsetzungsblock-Kopie übersetzt. Caller über 120 Blöcke oder 256
+  Instruktionen werden nicht inlined (verhindert Code-Bloat im Kernel).
+  Unbenutzte, vollständig inlined Funktionen werden entfernt. Neue Statistik
+  `inlined_calls`, `inlined_instructions`, `functions_removed`. O2 bleibt
+  Baseline (`ir_opt_stats is None`).
+
+### Messung O3 gegen O2 (IR-Backend, `opt_level` 2 vs. 3)
+| Ziel | Code O2 → O3 | Data O2 → O3 | dynamische Instruktionen O2 → O3 |
+|---|---:|---:|---:|
+| `fib` | 1.436 → 1.316 B (−120) | 232 → 232 B | 18.871 → 18.537 (−334) |
+| `sort` | 2.168 → 2.088 B (−80) | 572 → 572 B | 48.276 → 47.995 (−281) |
+| `calc` | 2.684 → 2.540 B (−144) | 772 → 772 B | 5.290 → 5.210 (−80) |
+| Kernel | 62.348 → 60.284 B (−2.064) | 89.848 → 89.848 B | 1.191.386 → 1.172.131 (−19.255) |
+
+Kernel-O3-Statistik: 186 CSE-Treffer, 25 inlined Calls mit 214 Instruktionen,
+6 Funktionen entfernt. Das Standard-Image (`tools/build.py --opt 1`, Stack-
+Backend) bleibt unverändert: Kernel 243.448 B, Image-SHA256
+`c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
+### CLI (TD-25)
+- `genesis mkfs --help` zeigt jetzt die mkfs-Unterbefehle (`usage: genesis mkfs`)
+  statt der äußeren Argparse-Hilfe. `main` reicht `mkfs ...` direkt an
+  `tools.mkfs.main` weiter; `tools.mkfs.main` akzeptiert dafür `prog`.
+- CLI-Test prüft `usage: genesis mkfs` sowie `new`, `add`, `add-text`,
+  `makedisk` und das Fehlen von `mkfs_args`.
+
+### Tests
+- `test_ir_optimizer_cse_local_and_invalidated`: CSE-Treffer, kommutative
+  Normalisierung, Nicht-Merge bei vertauschten Operanden, Invalidierung nach
+  Neudefinition und frische Tabelle pro Block.
+- `test_ir_optimizer_inlines_pure_leaf_only`: reine Blattfunktionen inkl.
+  Verzweigung werden inlined und entfernt; impure Funktion mit Store bleibt.
+- `test_ir_o3_differential_app_calc`: calc über O1-Stack, O2-IR und O3-IR mit
+  identischer Ausgabe, kleinerem O3-Code und weniger dynamischen Instruktionen.
+- Kernel-Boot-Test vergleicht O2 und O3 (gleiche Ausgabe, kleinerer Kernel/fib,
+  weniger retired Instruktionen).
+- Volle lokale Suite: **198/198 grün in 250,6 s**.
+- `TECHNICAL_DEBT.md` TD-03, TD-06 und TD-25 aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (Dead-Function-Elimination im Compiler)
 
 ### Compiler (`genesis/lang/dce.py`, `compiler.py`, `sema.py`, Codegen)

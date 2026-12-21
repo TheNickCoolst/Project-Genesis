@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from .constfold import compare_const, fold_binary, fold_unary
 from .ir import (
-    Binary, BoundsCheck, Branch, BranchCmp, Call, CallIndirect, Const, Copy,
+    BasicBlock, Binary, BoundsCheck, Branch, BranchCmp, Call, CallIndirect, Const, Copy,
     Exit, FrameAddr, GlobalAddr, IRFunction, IRProgram, Imm, Jump, LabelAddr,
     Load, LoadByte, LoadFrame, LoadGlobal, Param, Return, Store, StoreByte,
     StoreFrame, StoreGlobal, Trap, Unary, ZeroFrame, compute_cfg,
@@ -27,6 +27,10 @@ class IROptStats:
     dead_removed: int = 0
     blocks_removed: int = 0
     jumps_threaded: int = 0
+    cse_hits: int = 0
+    inlined_calls: int = 0
+    inlined_instructions: int = 0
+    functions_removed: int = 0
     rounds: int = 0
 
 
@@ -303,6 +307,293 @@ def _propagate(fn: IRFunction, stats: IROptStats) -> bool:
     return changed
 
 
+def _operand_key(op: object):
+    if isinstance(op, Imm):
+        return ("i", op.value)
+    if isinstance(op, int):
+        return ("r", op)
+    return ("o", repr(op))
+
+
+_CSE_COMMUTATIVE = {"+", "*", "&", "|", "^", "==", "!="}
+
+
+def _cse_key(instr) -> tuple | None:
+    if isinstance(instr, Binary):
+        left = _operand_key(instr.left)
+        right = _operand_key(instr.right)
+        if instr.op in _CSE_COMMUTATIVE and left > right:
+            left, right = right, left
+        return ("bin", instr.op, left, right)
+    if isinstance(instr, Unary):
+        return ("un", instr.op, _operand_key(instr.src))
+    if isinstance(instr, FrameAddr):
+        return ("frame", instr.offset)
+    if isinstance(instr, GlobalAddr):
+        return ("global", instr.name)
+    if isinstance(instr, LabelAddr):
+        return ("label", instr.label)
+    return None
+
+
+def _key_regs(key: tuple) -> set[int]:
+    regs: set[int] = set()
+
+    def visit(item) -> None:
+        if isinstance(item, tuple):
+            if len(item) == 2 and item[0] == "r" and isinstance(item[1], int):
+                regs.add(item[1])
+            else:
+                for part in item:
+                    visit(part)
+        elif isinstance(item, list):
+            for part in item:
+                visit(part)
+
+    visit(key)
+    return regs
+
+
+def _cse(fn: IRFunction, stats: IROptStats) -> bool:
+    """Local, non-SSA CSE per basic block for pure value instructions."""
+    changed = False
+    for block in fn.blocks:
+        table: dict[tuple, tuple[int, set[int]]] = {}
+        out = []
+        for instr in block.instrs:
+            defs = set(instr.defs())
+            key = _cse_key(instr)
+            replaced = False
+            if key is not None:
+                hit = table.get(key)
+                if hit is not None:
+                    existing, _uses = hit
+                    stats.cse_hits += 1
+                    changed = True
+                    replaced = True
+                    if instr.dst != existing:
+                        out.append(Copy(instr.dst, existing))
+            if not replaced:
+                out.append(instr)
+            if defs:
+                for old_key in list(table):
+                    old_dst, old_uses = table[old_key]
+                    if old_dst in defs or old_uses & defs:
+                        del table[old_key]
+            if (not replaced and key is not None and len(instr.defs()) == 1):
+                uses = _key_regs(key)
+                if not (uses & defs):
+                    table[key] = (instr.dst, uses)
+        block.instrs = out
+    return changed
+
+
+def _clone_operand(op, mapping: dict[int, int | Imm]):
+    if isinstance(op, int) and op in mapping:
+        return mapping[op]
+    return op
+
+
+def _is_pure_leaf_candidate(fn: IRFunction, max_instrs: int = 24,
+                            max_blocks: int = 6) -> bool:
+    """Small, call-free, store-free function safe to inline at any call site.
+
+    Memory reads are allowed because the inlined body runs at the exact call
+    location, so read/write ordering relative to the caller is preserved.
+    Frame-relative and pointer stores, calls, exits and traps are rejected.
+    """
+    if fn.name == "main" or not fn.blocks or len(fn.blocks) > max_blocks:
+        return False
+    param_regs = {instr.dst for block in fn.blocks for instr in block.instrs
+                  if isinstance(instr, Param)}
+    total = 0
+    has_return = False
+    for block in fn.blocks:
+        for instr in block.instrs:
+            if isinstance(instr, Param):
+                continue
+            if isinstance(instr, (Const, Copy, Unary, Binary, LoadGlobal,
+                                  GlobalAddr, LabelAddr, Load, LoadByte, BoundsCheck)):
+                total += 1
+                if any(reg in param_regs for reg in instr.defs()):
+                    return False
+            else:
+                return False
+        term = block.term
+        if isinstance(term, Return):
+            has_return = True
+        elif not isinstance(term, (Jump, Branch, BranchCmp)):
+            return False
+    return has_return and total <= max_instrs
+
+
+def _clone_instr(instr, mapping: dict[int, int | Imm]):
+    def op(value):
+        return _clone_operand(value, mapping)
+
+    def dst(reg: int) -> int:
+        mapped = mapping[reg]
+        assert isinstance(mapped, int)
+        return mapped
+
+    if isinstance(instr, Const):
+        return Const(dst(instr.dst), instr.value)
+    if isinstance(instr, Copy):
+        return Copy(dst(instr.dst), op(instr.src))
+    if isinstance(instr, Unary):
+        return Unary(dst(instr.dst), instr.op, op(instr.src))
+    if isinstance(instr, Binary):
+        return Binary(dst(instr.dst), instr.op, op(instr.left), op(instr.right))
+    if isinstance(instr, LoadGlobal):
+        return LoadGlobal(dst(instr.dst), instr.name)
+    if isinstance(instr, GlobalAddr):
+        return GlobalAddr(dst(instr.dst), instr.name)
+    if isinstance(instr, LabelAddr):
+        return LabelAddr(dst(instr.dst), instr.label)
+    if isinstance(instr, Load):
+        return Load(dst(instr.dst), op(instr.addr))
+    if isinstance(instr, LoadByte):
+        return LoadByte(dst(instr.dst), op(instr.addr))
+    if isinstance(instr, BoundsCheck):
+        return BoundsCheck(op(instr.index), instr.length)
+    raise TypeError(f"unsupported instruction in pure leaf inline: {type(instr).__name__}")
+
+
+def _clone_term(term, mapping: dict[int, int | Imm], block_map: dict[int, int]):
+    if isinstance(term, Jump):
+        return Jump(block_map[term.target])
+    if isinstance(term, Branch):
+        return Branch(_clone_operand(term.cond, mapping),
+                      block_map[term.true_block], block_map[term.false_block])
+    if isinstance(term, BranchCmp):
+        return BranchCmp(term.op, _clone_operand(term.left, mapping),
+                         _clone_operand(term.right, mapping),
+                         block_map[term.true_block], block_map[term.false_block])
+    raise TypeError(f"unsupported terminator in pure leaf inline: {type(term).__name__}")
+
+
+def _inline_call_site(caller: IRFunction, block: BasicBlock, index: int,
+                      callee: IRFunction, stats: IROptStats) -> None:
+    call = block.instrs[index]
+    assert isinstance(call, Call)
+    used_labels = {item.label for item in caller.blocks}
+    next_block_id = max(item.id for item in caller.blocks) + 1
+    next_vreg = caller.vreg_count
+
+    def alloc_block_id() -> int:
+        nonlocal next_block_id
+        bid = next_block_id
+        next_block_id += 1
+        return bid
+
+    def alloc_label(bid: int) -> str:
+        label = f".Linl_{caller.name}_{bid}"
+        suffix = 0
+        while label in used_labels:
+            suffix += 1
+            label = f".Linl_{caller.name}_{bid}_{suffix}"
+        used_labels.add(label)
+        return label
+
+    mapping: dict[int, int | Imm] = {}
+    for cb in callee.blocks:
+        for instr in cb.instrs:
+            if isinstance(instr, Param):
+                arg = call.args[instr.index] if instr.index < len(call.args) else Imm(0)
+                mapping[instr.dst] = arg
+    for reg in range(callee.vreg_count):
+        if reg not in mapping:
+            mapping[reg] = next_vreg
+            next_vreg += 1
+    caller.vreg_count = next_vreg
+
+    block_map = {cb.id: alloc_block_id() for cb in callee.blocks}
+    continuation_id = alloc_block_id()
+    continuation_label = alloc_label(continuation_id)
+
+    original_term = block.term
+    prefix = block.instrs[:index]
+    suffix = block.instrs[index + 1:]
+    block.instrs = prefix
+    block.term = Jump(block_map[callee.blocks[0].id])
+
+    clones: list[BasicBlock] = []
+    for cb in callee.blocks:
+        new_instrs = []
+        for instr in cb.instrs:
+            if isinstance(instr, Param):
+                continue
+            new_instrs.append(_clone_instr(instr, mapping))
+        term = cb.term
+        if isinstance(term, Return):
+            if call.dst is not None:
+                if term.src is None:
+                    new_instrs.append(Const(call.dst, 0))
+                else:
+                    value = _clone_operand(term.src, mapping)
+                    if isinstance(value, Imm):
+                        new_instrs.append(Const(call.dst, value.value))
+                    elif value != call.dst:
+                        new_instrs.append(Copy(call.dst, value))
+            new_term = Jump(continuation_id)
+        else:
+            new_term = _clone_term(term, mapping, block_map)
+        clones.append(BasicBlock(block_map[cb.id], alloc_label(block_map[cb.id]),
+                                 new_instrs, new_term))
+
+    continuation = BasicBlock(continuation_id, continuation_label, suffix, original_term)
+    caller.blocks.extend(clones)
+    caller.blocks.append(continuation)
+    stats.inlined_calls += 1
+    stats.inlined_instructions += sum(len(cb.instrs) for cb in clones)
+
+
+def _inline_pure_leaf_functions(program: IRProgram, stats: IROptStats) -> None:
+    candidates = {fn.name: fn for fn in program.functions if _is_pure_leaf_candidate(fn)}
+    if not candidates:
+        return
+    inlined_names: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for caller in program.functions:
+            caller_instrs = sum(len(b.instrs) for b in caller.blocks)
+            if len(caller.blocks) > 120 or caller_instrs > 256:
+                continue
+            for block in list(caller.blocks):
+                for index, instr in enumerate(block.instrs):
+                    if not isinstance(instr, Call) or instr.name not in candidates:
+                        continue
+                    callee = candidates[instr.name]
+                    if callee is caller:
+                        continue
+                    _inline_call_site(caller, block, index, callee, stats)
+                    inlined_names.add(callee.name)
+                    changed = True
+                    break
+                if changed:
+                    break
+            if changed:
+                break
+    if not inlined_names:
+        return
+    # Drop inlined functions whose calls were all removed and that are not
+    # referenced through fnptr labels.  main always stays.
+    referenced = {"main"}
+    function_names = {fn.name for fn in program.functions}
+    for fn in program.functions:
+        for block in fn.blocks:
+            for instr in block.instrs:
+                if isinstance(instr, Call) and instr.name in function_names:
+                    referenced.add(instr.name)
+                elif isinstance(instr, LabelAddr) and instr.label.startswith("fn_"):
+                    referenced.add(instr.label[3:])
+    kept = [fn for fn in program.functions
+            if fn.name not in inlined_names or fn.name in referenced]
+    stats.functions_removed += len(program.functions) - len(kept)
+    program.functions = kept
+
+
 def _is_removable(instr) -> bool:
     if isinstance(instr, (Const, Copy, Unary, FrameAddr, GlobalAddr, LabelAddr, Param)):
         return True
@@ -410,11 +701,13 @@ def _remove_unreachable(fn: IRFunction, stats: IROptStats) -> bool:
 def optimize_ir(program: IRProgram, max_rounds: int = 8) -> tuple[IRProgram, IROptStats]:
     """Run all IR optimization passes to a fixed point (bounded)."""
     stats = IROptStats()
+    _inline_pure_leaf_functions(program, stats)
     for fn in program.functions:
         for _ in range(max_rounds):
             stats.rounds += 1
             changed = False
             changed |= _fold_function(fn, stats)
+            changed |= _cse(fn, stats)
             changed |= _propagate(fn, stats)
             changed |= _dce(fn, stats)
             changed |= _thread_jumps(fn, stats)

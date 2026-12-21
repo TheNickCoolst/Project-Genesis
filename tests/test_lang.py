@@ -12,7 +12,7 @@ from genesis.lang.ir import (
     BasicBlock, Binary, BoundsCheck, BranchCmp, Call, Const, Copy, IRFunction,
     IRProgram, Imm, Jump, Param, Return, Store, build_ir, compute_liveness,
 )
-from genesis.lang.ir_opt import optimize_ir
+from genesis.lang.ir_opt import IROptStats, _cse, optimize_ir
 from genesis.lang.lexer import tokenize
 from genesis.lang.optimizer import optimize
 from genesis.lang.parser import Parser
@@ -729,7 +729,11 @@ class TestIRBackend(unittest.TestCase):
             self.assertGreater(res.ir_stats.blocks, 0)
             self.assertGreater(res.ir_stats.cfg_edges, 0)
             self.assertGreater(res.ir_stats.instructions, 0)
-            self.assertEqual(res.ir_stats.functions, 2)
+            if opt == 2:
+                self.assertEqual(res.ir_stats.functions, 2)
+            else:
+                self.assertEqual(res.ir_stats.functions, 1)
+                self.assertGreaterEqual(res.ir_opt_stats.inlined_calls, 1)
             stats = res.regalloc_stats
             self.assertGreater(stats.virtual_registers, 0)
             self.assertGreater(stats.allocated_registers, 0)
@@ -950,27 +954,123 @@ class TestIRBackend(unittest.TestCase):
         boot_obj = Assembler().assemble((root / "os" / "boot.asm").read_text(encoding="utf-8"),
                                          "os/boot.asm", entry="_start")
         boot_payload = link_objects([boot_obj], entry="_start", load_addr=BOOT_LOAD).payload()
-        kernel = Compiler(opt_level=2).compile_source(
-            (root / "os" / "kernel.gen").read_text(encoding="utf-8"),
-            "os/kernel.gen", load_addr=KERNEL_LOAD, entry_symbol="_start")
-        self.assertEqual(kernel.backend, "ir")
-        fib = Compiler(opt_level=2).compile_source(
-            (root / "apps" / "fib.gen").read_text(encoding="utf-8"),
-            "apps/fib.gen", load_addr=APP_LOAD, entry_symbol="fn_main")
-        self.assertEqual(fib.backend, "ir")
-        fs = GFSImage()
-        fs.add_file("fib.gx", fib.executable.to_bytes(), parent=1)
-        disk = build_disk_image(boot_payload, kernel.executable.to_bytes(), fs)
-        m = Machine(disk=disk, deterministic=True)
-        m.feed("run fib.gx\nexit\n")
-        m.boot_disk(disk)
-        m.run(20_000_000)
-        out = m.output_text()
-        self.assertIsNone(m.fault, msg=out[-1000:])
-        self.assertEqual(getattr(m.stop_reason, "kind", None), "exit")
-        self.assertEqual(m.exit_code, 0)
-        self.assertIn("25 primes", out)
-        self.assertIn("[program returned 25]", out)
+        results = {}
+        for opt in (2, 3):
+            kernel = Compiler(opt_level=opt).compile_source(
+                (root / "os" / "kernel.gen").read_text(encoding="utf-8"),
+                "os/kernel.gen", load_addr=KERNEL_LOAD, entry_symbol="_start")
+            self.assertEqual(kernel.backend, "ir")
+            fib = Compiler(opt_level=opt).compile_source(
+                (root / "apps" / "fib.gen").read_text(encoding="utf-8"),
+                "apps/fib.gen", load_addr=APP_LOAD, entry_symbol="fn_main")
+            self.assertEqual(fib.backend, "ir")
+            fs = GFSImage()
+            fs.add_file("fib.gx", fib.executable.to_bytes(), parent=1)
+            disk = build_disk_image(boot_payload, kernel.executable.to_bytes(), fs)
+            m = Machine(disk=disk, deterministic=True)
+            m.feed("run fib.gx\nexit\n")
+            m.boot_disk(disk)
+            m.run(20_000_000)
+            out = m.output_text()
+            self.assertIsNone(m.fault, msg=out[-1000:])
+            self.assertEqual(getattr(m.stop_reason, "kind", None), "exit")
+            self.assertEqual(m.exit_code, 0)
+            self.assertIn("25 primes", out)
+            self.assertIn("[program returned 25]", out)
+            results[opt] = (m, kernel, fib, out)
+        self.assertIsNotNone(results[3][1].ir_opt_stats)
+        import re
+        def normalize(text: str) -> str:
+            return re.sub(r"entry 0x[0-9a-fA-F]+", "entry 0x<addr>", text)
+        self.assertEqual(normalize(results[3][3]), normalize(results[2][3]))
+        self.assertLess(results[3][1].executable.code_size, results[2][1].executable.code_size)
+        self.assertLess(results[3][2].executable.code_size, results[2][2].executable.code_size)
+        self.assertLess(results[3][0].retired, results[2][0].retired)
+
+    def test_ir_optimizer_cse_local_and_invalidated(self):
+        b0 = BasicBlock(0, ".Lb0", [
+            Param(0, 0),
+            Binary(1, "+", 0, Imm(1)),
+            Binary(2, "+", Imm(1), 0),   # commutative duplicate -> CSE
+            Binary(3, "-", 0, Imm(1)),
+            Binary(4, "-", Imm(1), 0),   # different operand order: no CSE
+            Binary(0, "+", 0, Imm(5)),   # redefine v0
+            Binary(5, "+", 0, Imm(1)),   # must not reuse old v0 + 1
+        ], Return(5))
+        fn = IRFunction("cse", INT, [b0], 6, 0)
+        stats = IROptStats()
+        self.assertTrue(_cse(fn, stats))
+        self.assertEqual(stats.cse_hits, 1)
+        instrs = fn.blocks[0].instrs
+        self.assertIsInstance(instrs[2], Copy)
+        self.assertEqual((instrs[2].dst, instrs[2].src), (2, 1))
+        self.assertIsInstance(instrs[3], Binary)
+        self.assertIsInstance(instrs[4], Binary)
+        self.assertIsInstance(instrs[6], Binary)
+        b1 = BasicBlock(1, ".Lb1", [Binary(6, "+", 0, Imm(1))], Return(6))
+        fn.blocks.append(b1)
+        stats2 = IROptStats()
+        self.assertFalse(_cse(fn, stats2))
+        self.assertEqual(stats2.cse_hits, 0)
+
+    def test_ir_optimizer_inlines_pure_leaf_only(self):
+        source = '''
+        var g: int = 0;
+        fn double_plus(x: int) -> int { return x * 2 + 1; }
+        fn abs_small(x: int) -> int {
+            if x < 0 { return 0 - x; }
+            return x;
+        }
+        fn impure(x: int) -> int { g += x; return g; }
+        fn main() -> int {
+            let a: int = double_plus(20);
+            let b: int = impure(2);
+            let c: int = abs_small(-5) - abs_small(7);
+            return a + b + c;
+        }
+        '''
+        for opt in (1, 2, 3):
+            with self.subTest(opt=opt):
+                m, res = _ir_run(source, opt=opt)
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, 41)
+                if opt == 2:
+                    self.assertIsNone(res.ir_opt_stats)
+                elif opt == 3:
+                    stats = res.ir_opt_stats
+                    self.assertIsNotNone(stats)
+                    self.assertGreaterEqual(stats.inlined_calls, 3)
+                    self.assertGreaterEqual(stats.functions_removed, 2)
+                    self.assertNotIn("fn_double_plus:", res.assembly)
+                    self.assertNotIn("fn_abs_small:", res.assembly)
+                    self.assertIn("fn_impure:", res.assembly)
+
+    def test_ir_o3_differential_app_calc(self):
+        apps = Path(__file__).resolve().parent.parent / "apps"
+        source = (apps / "calc.gen").read_text(encoding="utf-8")
+
+        def run(opt: int, backend: str = "auto"):
+            res = Compiler(opt_level=opt, backend=backend).compile_source(
+                source, "apps/calc.gen", load_addr=0x300000, entry_symbol="fn_main")
+            m = Machine(deterministic=True)
+            m.feed("7 + 5\n9 * 6\nq\n")
+            m.load_executable(res.executable.to_bytes())
+            m.run(3_000_000)
+            return m, res
+
+        m1, r1 = run(1, "stack")
+        m2, r2 = run(2)
+        m3, r3 = run(3)
+        self.assertEqual((m1.exit_code, m1.output, _ir_fault(m1)),
+                         (m2.exit_code, m2.output, _ir_fault(m2)))
+        self.assertEqual((m1.exit_code, m1.output, _ir_fault(m1)),
+                         (m3.exit_code, m3.output, _ir_fault(m3)))
+        self.assertEqual(m3.exit_code, 0)
+        self.assertIn("= 12", m3.output_text())
+        self.assertIn("= 54", m3.output_text())
+        self.assertIsNotNone(r3.ir_opt_stats)
+        self.assertLess(r3.executable.code_size, r2.executable.code_size)
+        self.assertLess(m3.retired, m2.retired)
 
     def test_ir_optimizer_passes(self):
         # Function 1: constant folding, constant branch folding, unreachable block.
@@ -1023,7 +1123,7 @@ class TestIRBackend(unittest.TestCase):
             let d: int = x | x;
             return a + b + c + d;
         }
-        fn main() -> int { return calc(17); }
+        fn main() -> int { let x: int = 17; return calc(x); }
         '''
         m_id, res_id = _ir_run(source, opt=3)
         self.assertIsNone(m_id.fault)

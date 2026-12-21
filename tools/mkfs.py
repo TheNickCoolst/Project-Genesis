@@ -438,8 +438,8 @@ def extract_fs(disk: bytes) -> GFSImage:
     return GFSImage(disk[start:start + FS_BLOCKS * BLOCK])
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="GFS1 filesystem tool")
+def main(argv: list[str] | None = None, prog: str | None = None) -> int:
+    parser = argparse.ArgumentParser(prog=prog, description="GFS1 filesystem tool")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_new = sub.add_parser("new", help="create and format a filesystem image")
     p_new.add_argument("output")
