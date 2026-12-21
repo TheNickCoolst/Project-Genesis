@@ -2,7 +2,12 @@
 
 Es gibt fünf Messstände:
 
-- **20.12.2026 (aktueller Quellstand, nicht neu gemessen):** nach Signalen/Kill,
+- **21.12.2026 (aktueller Quellstand, CPU-Interpreter-Hot-Path):** Vorher/Nachher
+  auf demselben Image (SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`),
+  Dateien `build/benchmarks_before.json` und `build/benchmarks_after.json`;
+  203/203 Tests grün in 144,2 s. Werte in Abschnitt 11; die Abschnitte 1–10 bleiben
+  die datierten Vergleichsmessungen vom 18.–20.12.2026.
+- **20.12.2026 (historisch, nicht neu gemessen):** nach Signalen/Kill,
   IPC-Warteschlangen mit blockierendem `RECV_WAIT` und Heap-`free`; Image-SHA256
   `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d`, Kernel
   161.984 B = 105.480 B Code + 56.464 B Daten; 179/179 Tests grün. Keine neuen
@@ -260,3 +265,45 @@ desktop −144 B (−1,04 %), shapes −96 B (−0,76 %). Der Scheduler-Abschnit
 Shell-Befehle `spawn`/`wait`/`sysinfo`; die Zähler kommen aus dem Gast. Keine
 Prioritäts-/Zeitlimit-/MLFQ-Benchmarks; `build/ir_o2.json`/`build/ir_o3.json` wurden
 nicht neu erzeugt.
+
+## 11. CPU-Interpreter Vorher/Nachher (Messstand 21.12.2026)
+
+Methode: `python3 -m tools.bench --json build/benchmarks_before.json` vor und
+`python3 -m tools.bench --json build/benchmarks_after.json` nach der Änderung, gleicher
+Host, gleiches Python 3.13, gleiches O1-Boot-Image (SHA256 `c11880e7…af32`),
+deterministisches `Machine(deterministic=True)`. Die Wandzeiten schwanken mit der
+Host-Last; Zyklen, Instruktionen und Gast-Ausgaben sind deterministisch und identisch.
+
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| CPU-Interpretation, bester Lauf | 0,805 Mio. Instr./s | **1,870 Mio. Instr./s** | +132,2 % (2,32×) |
+| CPU-Interpretation, Median (400.004 Schritte) | 505,2 ms | **214,7 ms** | −57,5 % |
+| Boot bis Shell-`exit` | 2,073 s | **1,167 s** | −43,7 % (1,78×) |
+| Boot + `run fib.gx` | 2,644 s | **1,486 s** | −43,8 % (1,78×) |
+| Scheduler: 2× `fib.gx`, Median | 3,305 s | **1,823 s** | −44,9 % (1,81×) |
+| Debugger-Profil `fib.gx` | 0,450 Mio. Schritte/s | **0,581 Mio. Schritte/s** | +29,2 % |
+| Volle Testsuite | 200/200 in 234,8 s (vorheriger PR) | **203/203 in 144,2 s** | −88,4 % Wandzeit bei 3 mehr Tests |
+
+- CPU-Benchmark: 400.004 Instruktionen, 1 Zyklus/Instruktion, unverändert; Zyklen und
+  `retired` der Boot-/Scheduler-Läufe sind identisch (Boot 1.905.910 bzw. 2.385.768,
+  Scheduler 103 Context-Switches, 100 Timer-IRQs, 1 Yield, 28.764 Zyklen/Switch, 2
+  Programme fertig). Ausgabelängen der Boot-Läufe (596 / 833 Byte) unverändert.
+- Hot-Path: PC-basierter Pre-Decode-Cache (`_icode`, physische Adresse, Feldtupel plus
+  Rohwort), lokale Bindungen in `step()`/`run()`, direkte Schnellpfade für `addi`, `lw`,
+  `sw`, `add`, `movi`, `beq`, `bne`, `jal`, weitere ALU-/Branch-/Byte-/Half-Opcodes,
+  RAM-Zugriffe mit User-Window-/MMIO-/Framebuffer-Fallback und schnellere Kernel-Pfade
+  in `read_u8/u16/u32`/`write_u8/u16/u32`. Div/Mod, Atomics, CSR/Syscall, Traps und
+  Privilegienprüfungen bleiben auf dem generischen Pfad.
+- Cache-Invalidierung: `load_bytes`, `load_executable`, `boot_disk`, `restore`,
+  Blockgeräte-Read, alle `write_u8/u16/u32` sowie Gast-Stores (`sb`/`sh`/`sw`) leeren
+  bzw. entfernen die betroffenen Einträge; zusätzlich wird das Rohwort beim Fetch
+  verglichen, sodass auch direkte Änderungen an `m.ram[...]` erkannt und neu dekodiert
+  werden. Timer-/Interrupt-Pfad bleibt vor dem Fetch unverändert; Tracing protokolliert
+  jeden ausgeführten Befehl auch aus dem Cache.
+- Neue Tests: Self-Modification per Gast-`sw` und `sb`, Host-Writes `write_u32/u16/u8`,
+  direkte RAM-Änderung, `load_bytes`, `restore` sowie Trace-Log über mehrere
+  Cache-Wiederverwendungen (3 neue Tests, gesamt 203).
+- Das Standard-Image (`tools/build.py --opt 1`) ist unverändert: Kernel 243.448 B,
+  Image-SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+  Der Debugger/Profiler ruft zusätzlich pro Schritt `isa.decode()` auf und profitiert
+  deshalb weniger (+29,2 %).

@@ -38,6 +38,10 @@ from .formats import Executable, FormatError, parse_executable
 MASK32 = 0xFFFFFFFF
 SIGN32 = 0x80000000
 
+_unpack_from = struct.unpack_from
+_pack_into = struct.pack_into
+_ICODE_LIMIT = 131072
+
 MMIO_BASE = 0x10000000
 CONSOLE_TX = 0x10000000
 CONSOLE_RX = 0x10000004
@@ -149,6 +153,10 @@ class Machine:
         self.deterministic = deterministic
         self.trace = trace
         self.trace_log: list[str] = []
+        # Physical-address instruction decode cache. Invalidated on every RAM
+        # write/load/reset; entries also carry the raw word so a direct host
+        # edit to the public ram bytearray is detected and re-decoded.
+        self._icode: dict[int, tuple[int, int, int, int, int, int, int, int]] = {}
         self.fault: dict[str, object] | None = None
         self.stop_reason = StopReason("limit")
         self.output = bytearray()
@@ -181,6 +189,7 @@ class Machine:
         if addr < 0 or addr + len(data) > self.ram_size:
             raise ValueError(f"load range outside RAM: {addr:#x}+{len(data)}")
         self.ram[addr:addr + len(data)] = data
+        self._icode.clear()
 
     def read_ram(self, addr: int, size: int) -> bytes:
         if addr < 0 or addr + size > self.ram_size:
@@ -228,6 +237,7 @@ class Machine:
             raise ValueError("disk image is smaller than one sector")
         self.disk = bytearray(disk)
         self.ram[boot_addr:boot_addr + SECTOR_SIZE] = self.disk[:SECTOR_SIZE]
+        self._icode.clear()
         self.pc = boot_addr
         self.regs = [0] * 16
         self.regs[13] = BOOT_STACK_TOP
@@ -282,6 +292,7 @@ class Machine:
         if len(snap.ram) != self.ram_size:
             raise ValueError("snapshot RAM size does not match machine")
         self.ram[:] = snap.ram
+        self._icode.clear()
         self.vram[:] = snap.vram
         self.regs = list(snap.regs)
         self.pc = snap.pc
@@ -418,10 +429,15 @@ class Machine:
         byte_count = count * SECTOR_SIZE
         if command == 1:
             self.ram[addr:addr + byte_count] = self.disk[host_off:host_off + byte_count]
+            self._icode.clear()
         else:
             self.disk[host_off:host_off + byte_count] = self.ram[addr:addr + byte_count]
 
     def read_u8(self, addr: int) -> int:
+        addr &= MASK32
+        csr = self.csr
+        if not (csr[CSR_STATUS] & 1) and addr < self.ram_size:
+            return self.ram[addr]
         addr = self._map_access(addr, 1, "load")
         if addr < self.ram_size:
             return self.ram[addr]
@@ -435,6 +451,10 @@ class Machine:
         addr &= MASK32
         if addr & 1:
             raise Trap(EXC_LOAD_MISALIGNED, f"misaligned halfword load at {addr:#010x}")
+        csr = self.csr
+        if not (csr[CSR_STATUS] & 1) and addr + 2 <= self.ram_size:
+            ram = self.ram
+            return ram[addr] | (ram[addr + 1] << 8)
         addr = self._map_access(addr, 2, "load")
         if addr + 2 <= self.ram_size:
             return self.ram[addr] | (self.ram[addr + 1] << 8)
@@ -449,6 +469,9 @@ class Machine:
         addr &= MASK32
         if addr & 3:
             raise Trap(EXC_LOAD_MISALIGNED, f"misaligned word load at {addr:#010x}")
+        csr = self.csr
+        if not (csr[CSR_STATUS] & 1) and addr + 4 <= self.ram_size:
+            return _unpack_from("<I", self.ram, addr)[0]
         addr = self._map_access(addr, 4, "load")
         if addr + 4 <= self.ram_size:
             return struct.unpack_from("<I", self.ram, addr)[0]
@@ -458,10 +481,30 @@ class Machine:
             return self._mmio_read(addr) & MASK32
         raise Trap(EXC_LOAD_FAULT, f"load fault at {addr:#010x}")
 
+    def _invalidate_code_range(self, addr: int, width: int) -> None:
+        cache = self._icode
+        if not cache:
+            return
+        start = addr & ~3
+        end = (addr + width - 1) & ~3
+        if start == end:
+            cache.pop(start, None)
+            return
+        while start <= end:
+            cache.pop(start, None)
+            start += 4
+
     def write_u8(self, addr: int, value: int) -> None:
+        addr &= MASK32
+        csr = self.csr
+        if not (csr[CSR_STATUS] & 1) and addr < self.ram_size:
+            self.ram[addr] = value & 0xFF
+            self._invalidate_code_range(addr, 1)
+            return
         addr = self._map_access(addr, 1, "store")
         if addr < self.ram_size:
             self.ram[addr] = value & 0xFF
+            self._invalidate_code_range(addr, 1)
             return
         if FB_BASE <= addr < FB_BASE + FB_BYTES:
             self.vram[addr - FB_BASE] = value & 0xFF
@@ -475,9 +518,15 @@ class Machine:
         addr &= MASK32
         if addr & 1:
             raise Trap(EXC_STORE_MISALIGNED, f"misaligned halfword store at {addr:#010x}")
+        csr = self.csr
+        if not (csr[CSR_STATUS] & 1) and addr + 2 <= self.ram_size:
+            self.ram[addr:addr + 2] = struct.pack("<H", value & 0xFFFF)
+            self._invalidate_code_range(addr, 2)
+            return
         addr = self._map_access(addr, 2, "store")
         if addr + 2 <= self.ram_size:
             self.ram[addr:addr + 2] = struct.pack("<H", value & 0xFFFF)
+            self._invalidate_code_range(addr, 2)
             return
         if FB_BASE <= addr and addr + 2 <= FB_BASE + FB_BYTES:
             off = addr - FB_BASE
@@ -492,9 +541,15 @@ class Machine:
         addr &= MASK32
         if addr & 3:
             raise Trap(EXC_STORE_MISALIGNED, f"misaligned word store at {addr:#010x}")
+        csr = self.csr
+        if not (csr[CSR_STATUS] & 1) and addr + 4 <= self.ram_size:
+            _pack_into("<I", self.ram, addr, value & MASK32)
+            self._invalidate_code_range(addr, 4)
+            return
         addr = self._map_access(addr, 4, "store")
         if addr + 4 <= self.ram_size:
-            struct.pack_into("<I", self.ram, addr, value & MASK32)
+            _pack_into("<I", self.ram, addr, value & MASK32)
+            self._invalidate_code_range(addr, 4)
             return
         if FB_BASE <= addr and addr + 4 <= FB_BASE + FB_BYTES:
             struct.pack_into("<I", self.vram, addr - FB_BASE, value & MASK32)
@@ -616,18 +671,62 @@ class Machine:
             return False
         self.waiting_for_input = False
         pc = self.pc & MASK32
-        if self._timer_pending():
+        csr = self.csr
+        status = csr[CSR_STATUS]
+        if (status & 2) and csr[CSR_TIMECMP] and self._timer_pending():
             self._enter_trap(pc, EXC_TIMER, "timer interrupt")
             return not self.halted
+        ram = self.ram
+        ram_size = self.ram_size
+        fast_phys = -1
+        if not (pc & 3):
+            if not (status & 1):
+                if pc + 4 <= ram_size:
+                    fast_phys = pc
+            elif MMIO_BASE <= pc < MMIO_BASE + 0x100000:
+                pass  # user MMIO fetch trap via the slow path
+            elif FB_BASE <= pc and pc + 4 <= FB_BASE + FB_BYTES:
+                pass  # fetch fault via the slow path
+            else:
+                size = csr[CSR_USIZE]
+                if size == 0:
+                    if pc + 4 <= ram_size:
+                        fast_phys = pc
+                else:
+                    base = csr[CSR_UBASE]
+                    if (pc >= USER_VIRTUAL_BASE
+                            and pc + 4 <= USER_VIRTUAL_BASE + size
+                            and base + size <= ram_size):
+                        phys = base + (pc - USER_VIRTUAL_BASE)
+                        if phys + 4 <= ram_size:
+                            fast_phys = phys
         try:
-            word = self._fetch(pc)
+            if fast_phys >= 0:
+                word = _unpack_from("<I", ram, fast_phys)[0]
+            else:
+                word = self._fetch(pc)
         except Trap as trap:
             self._enter_trap(pc, trap.cause, trap.message)
             return not self.halted
         self.pc = (pc + 4) & MASK32
         self.cycles += 1
+        entry = None
+        if fast_phys >= 0:
+            icache = self._icode
+            entry = icache.get(fast_phys)
+            if entry is None or entry[0] != word:
+                op = (word >> 24) & 0xFF
+                rd = (word >> 20) & 0xF
+                rs1 = (word >> 16) & 0xF
+                rs2 = (word >> 12) & 0xF
+                imm16u = word & 0xFFFF
+                entry = (word, op, rd, rs1, rs2, isa.s16(imm16u), imm16u,
+                         isa.s20(word & 0xFFFFF))
+                if len(icache) >= _ICODE_LIMIT:
+                    icache.clear()
+                icache[fast_phys] = entry
         try:
-            self._execute(word, pc)
+            self._execute(word, pc, entry)
         except Trap as trap:
             self._enter_trap(pc, trap.cause, trap.message)
         self.regs[0] = 0
@@ -637,7 +736,7 @@ class Machine:
             self.trace_log.append(line)
             if len(self.trace_log) > 10000:
                 del self.trace_log[:5000]
-            if self.trace_log is not None and getattr(self, "_trace_echo", False):
+            if getattr(self, "_trace_echo", False):
                 print(line)
         return not self.halted
 
@@ -645,19 +744,350 @@ class Machine:
         from .disasm import disassemble_word
         return disassemble_word(word, self.pc - 4, self)
 
-    def _execute(self, word: int, pc: int) -> None:
-        op = (word >> 24) & 0xFF
-        rd = (word >> 20) & 0xF
-        rs1 = (word >> 16) & 0xF
-        rs2 = (word >> 12) & 0xF
-        imm16u = word & 0xFFFF
-        imm16 = isa.s16(imm16u)
-        imm20 = isa.s20(word & 0xFFFFF)
+    def _execute(self, word: int, pc: int, decoded=None) -> None:
+        if decoded is None:
+            op = (word >> 24) & 0xFF
+            rd = (word >> 20) & 0xF
+            rs1 = (word >> 16) & 0xF
+            rs2 = (word >> 12) & 0xF
+            imm16u = word & 0xFFFF
+            imm16 = isa.s16(imm16u)
+            imm20 = isa.s20(word & 0xFFFFF)
+        else:
+            _, op, rd, rs1, rs2, imm16, imm16u, imm20 = decoded
+        regs = self.regs
+        pc4 = (pc + 4) & MASK32
+        csr = self.csr
+        status = csr[CSR_STATUS]
+        ram = self.ram
+        ram_size = self.ram_size
+        icache = self._icode
+
+        # Hot straight-line / memory / branch paths.  Rare opcodes fall back
+        # to the generic path below; all of them keep the exact trap and
+        # privilege semantics.
+        if op == 0x28:  # addi
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a + imm16) & MASK32
+            return
+        if op == 0x20:  # lw
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            val = None
+            if (addr & 3) == 0:
+                if not (status & 1):
+                    if addr + 4 <= ram_size:
+                        val = _unpack_from("<I", ram, addr)[0]
+                elif MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+                    pass
+                elif FB_BASE <= addr and addr + 4 <= FB_BASE + FB_BYTES:
+                    val = _unpack_from("<I", self.vram, addr - FB_BASE)[0]
+                else:
+                    size = csr[CSR_USIZE]
+                    if size == 0:
+                        if addr + 4 <= ram_size:
+                            val = _unpack_from("<I", ram, addr)[0]
+                    else:
+                        base = csr[CSR_UBASE]
+                        if (addr >= USER_VIRTUAL_BASE
+                                and addr + 4 <= USER_VIRTUAL_BASE + size
+                                and base + size <= ram_size):
+                            phys = base + (addr - USER_VIRTUAL_BASE)
+                            if phys + 4 <= ram_size:
+                                val = _unpack_from("<I", ram, phys)[0]
+            if val is None:
+                val = self.read_u32(addr)
+            if rd and rd != 15:
+                regs[rd] = val
+            return
+        if op == 0x27:  # sw
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            val = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+            done = False
+            if (addr & 3) == 0:
+                if not (status & 1):
+                    if addr + 4 <= ram_size:
+                        _pack_into("<I", ram, addr, val)
+                        if icache:
+                            icache.pop(addr & ~3, None)
+                        done = True
+                elif MMIO_BASE <= addr < MMIO_BASE + 0x100000:
+                    pass
+                elif FB_BASE <= addr and addr + 4 <= FB_BASE + FB_BYTES:
+                    _pack_into("<I", self.vram, addr - FB_BASE, val)
+                    done = True
+                else:
+                    size = csr[CSR_USIZE]
+                    if size == 0:
+                        if addr + 4 <= ram_size:
+                            _pack_into("<I", ram, addr, val)
+                            if icache:
+                                icache.pop(addr & ~3, None)
+                            done = True
+                    else:
+                        base = csr[CSR_UBASE]
+                        if (addr >= USER_VIRTUAL_BASE
+                                and addr + 4 <= USER_VIRTUAL_BASE + size
+                                and base + size <= ram_size):
+                            phys = base + (addr - USER_VIRTUAL_BASE)
+                            if phys + 4 <= ram_size:
+                                _pack_into("<I", ram, phys, val)
+                                if icache:
+                                    key = phys & ~3
+                                    icache.pop(key, None)
+                                    if phys & 3:
+                                        icache.pop(key + 4, None)
+                                done = True
+            if not done:
+                self.write_u32(addr, val)
+            return
+        if op == 0x10:  # add
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a + b) & MASK32
+            return
+        if op == 0x03:  # movi
+            if rd and rd != 15:
+                regs[rd] = imm16 & MASK32
+            return
+        if op == 0x40:  # beq
+            a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+            b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if a == b:
+                self.pc = (pc + imm16 * 4) & MASK32
+            return
+        if op == 0x41:  # bne
+            a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+            b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if a != b:
+                self.pc = (pc + imm16 * 4) & MASK32
+            return
+        if op == 0x48:  # jal
+            if rd and rd != 15:
+                regs[rd] = pc4
+            self.pc = (pc + imm20 * 4) & MASK32
+            return
+        if op == 0x22:  # lbu
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            if not (status & 1) and addr < ram_size:
+                val = ram[addr]
+            else:
+                val = self.read_u8(addr)
+            if rd and rd != 15:
+                regs[rd] = val
+            return
+        if op == 0x25:  # sb
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            val = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+            if not (status & 1) and addr < ram_size:
+                ram[addr] = val & 0xFF
+                if icache:
+                    icache.pop(addr & ~3, None)
+            else:
+                self.write_u8(addr, val)
+            return
+        if op == 0x02:  # mov
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a
+            return
+        if op == 0x11:  # sub
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a - b) & MASK32
+            return
+        if op == 0x12:  # mul
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a * b) & MASK32
+            return
+        if op == 0x04:  # movhi
+            if rd and rd != 15:
+                regs[rd] = (imm16u << 16) & MASK32
+            return
+        if op == 0x49:  # jalr
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            target = (a + imm16) & MASK32 & ~3
+            if rd and rd != 15:
+                regs[rd] = pc4
+            self.pc = target
+            return
+        if op == 0x29:  # subi
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a - imm16) & MASK32
+            return
+        if op == 0x21:  # lb
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            if not (status & 1) and addr < ram_size:
+                val = ram[addr]
+                if val & 0x80:
+                    val -= 0x100
+            else:
+                val = self.read_u8(addr)
+                if val & 0x80:
+                    val -= 0x100
+            if rd and rd != 15:
+                regs[rd] = val
+            return
+        if op == 0x23:  # lh
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            if (addr & 1) == 0 and not (status & 1) and addr + 2 <= ram_size:
+                val = ram[addr] | (ram[addr + 1] << 8)
+            else:
+                val = self.read_u16(addr)
+            if val & 0x8000:
+                val -= 0x10000
+            if rd and rd != 15:
+                regs[rd] = val
+            return
+        if op == 0x24:  # lhu
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            if (addr & 1) == 0 and not (status & 1) and addr + 2 <= ram_size:
+                val = ram[addr] | (ram[addr + 1] << 8)
+            else:
+                val = self.read_u16(addr)
+            if rd and rd != 15:
+                regs[rd] = val
+            return
+        if op == 0x26:  # sh
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            addr = (a + imm16) & MASK32
+            val = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+            if (addr & 1) == 0 and not (status & 1) and addr + 2 <= ram_size:
+                _pack_into("<H", ram, addr, val & 0xFFFF)
+                if icache:
+                    icache.pop(addr & ~3, None)
+            else:
+                self.write_u16(addr, val)
+            return
+        if op == 0x2A:  # andi
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a & (imm16 & MASK32)
+            return
+        if op == 0x2B:  # ori
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a | imm16u
+            return
+        if op == 0x2C:  # xori
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a ^ imm16u
+            return
+        if op == 0x2D:  # shli
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a << (imm16u & 31)) & MASK32
+            return
+        if op == 0x2E:  # shri
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a >> (imm16u & 31)
+            return
+        if op == 0x2F:  # sari
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if a & SIGN32:
+                a -= 0x100000000
+            if rd and rd != 15:
+                regs[rd] = (a >> (imm16u & 31)) & MASK32
+            return
+        if op == 0x17:  # and
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a & b
+            return
+        if op == 0x18:  # or
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a | b
+            return
+        if op == 0x19:  # xor
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a ^ b
+            return
+        if op == 0x1A:  # not
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (~a) & MASK32
+            return
+        if op == 0x1B:  # shl
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = (a << (b & 31)) & MASK32
+            return
+        if op == 0x1C:  # shr
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = a >> (b & 31)
+            return
+        if op == 0x1D:  # sar
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if a & SIGN32:
+                a -= 0x100000000
+            if rd and rd != 15:
+                regs[rd] = (a >> (b & 31)) & MASK32
+            return
+        if op == 0x1E:  # slt
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if a & SIGN32:
+                a -= 0x100000000
+            if b & SIGN32:
+                b -= 0x100000000
+            if rd and rd != 15:
+                regs[rd] = 1 if a < b else 0
+            return
+        if op == 0x1F:  # sltu
+            a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+            if rd and rd != 15:
+                regs[rd] = 1 if a < b else 0
+            return
+        if 0x42 <= op <= 0x47:  # blt/bge/bltu/bgeu/bgt/ble
+            a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+            b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+            if op == 0x44:
+                take = a < b
+            elif op == 0x45:
+                take = a >= b
+            else:
+                sa = a - 0x100000000 if a & SIGN32 else a
+                sb = b - 0x100000000 if b & SIGN32 else b
+                if op == 0x42:
+                    take = sa < sb
+                elif op == 0x43:
+                    take = sa >= sb
+                elif op == 0x46:
+                    take = sa > sb
+                else:
+                    take = sa <= sb
+            if take:
+                self.pc = (pc + imm16 * 4) & MASK32
+            return
+
+        if (status & 1) and op in (0x01, 0x61, 0x64, 0x7E, 0x7F):
+            raise Trap(EXC_PRIVILEGE, f"privileged instruction {op:#04x} in user mode")
         reg = lambda index: self._reg(index, pc)
         setr = self._set_reg
-
-        if (self.csr[CSR_STATUS] & 1) and op in (0x01, 0x61, 0x64, 0x7E, 0x7F):
-            raise Trap(EXC_PRIVILEGE, f"privileged instruction {op:#04x} in user mode")
         if op == 0x00:  # nop
             return
         if op == 0x01:  # halt
@@ -851,13 +1281,12 @@ class Machine:
     def run(self, max_steps: int = 1_000_000, *, stop_on_input_empty: bool = False) -> StopReason:
         """Run until halt/fault or step budget is reached."""
         steps = 0
+        step = self.step
         while steps < max_steps and not self.halted:
             pc = self.pc
-            self.step()
+            step()
             steps += 1
-            if self.trace_log and getattr(self, "_trace_echo", False):
-                pass
-            if self.waiting_for_input and stop_on_input_empty:
+            if stop_on_input_empty and self.waiting_for_input:
                 self.stop_reason = StopReason("waiting_input", "waiting for console input", pc)
                 return self.stop_reason
         if self.halted:
