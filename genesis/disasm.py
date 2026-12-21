@@ -71,11 +71,27 @@ def disassemble_word(word: int, addr: int = 0, machine=None, symbols: dict[int, 
 
 
 def disassemble_code(code: bytes, base_addr: int = 0x10000,
-                     symbols: dict[int, str] | None = None) -> str:
+                     symbols: dict[int, str] | None = None,
+                     start_addr: int | None = None,
+                     count: int | None = None) -> str:
     if len(code) % 4:
         raise ValueError("code length must be a multiple of 4")
+    offsets = list(range(0, len(code), 4))
+    if start_addr is not None:
+        end_addr = base_addr + len(code)
+        if start_addr < base_addr or start_addr >= end_addr:
+            raise ValueError(
+                f"start address 0x{start_addr:08x} is outside the code range "
+                f"0x{base_addr:08x}-0x{end_addr - 1:08x}")
+        if (start_addr - base_addr) % 4:
+            raise ValueError(f"start address 0x{start_addr:08x} is not word aligned")
+        offsets = [o for o in offsets if base_addr + o >= start_addr]
+    if count is not None:
+        if count < 0:
+            raise ValueError("--count must not be negative")
+        offsets = offsets[:count]
     lines = []
-    for offset in range(0, len(code), 4):
+    for offset in offsets:
         addr = base_addr + offset
         word = int.from_bytes(code[offset:offset + 4], "little")
         label = f"{symbols[addr]}:" if symbols and addr in symbols else None
@@ -85,12 +101,14 @@ def disassemble_code(code: bytes, base_addr: int = 0x10000,
     return "\n".join(lines)
 
 
-def disassemble_executable(data: bytes) -> str:
+def disassemble_executable(data: bytes, start_addr: int | None = None,
+                           count: int | None = None) -> str:
     exe = parse_executable(data)
-    return disassemble_code(exe.code, exe.load_addr)
+    return disassemble_code(exe.code, exe.load_addr, start_addr=start_addr, count=count)
 
 
-def disassemble_object(obj) -> str:
+def disassemble_object(obj, start_addr: int | None = None,
+                       count: int | None = None) -> str:
     """Disassemble .text of an ObjectFile using its local symbols."""
     text = None
     for sec in obj.sections:
@@ -103,4 +121,5 @@ def disassemble_object(obj) -> str:
     for sym in obj.symbols:
         if sym.section >= 0 and obj.sections[sym.section].name == ".text":
             symbols[sym.value] = sym.name
-    return disassemble_code(bytes(text.data), text.addr, symbols)
+    return disassemble_code(bytes(text.data), text.addr, symbols,
+                            start_addr=start_addr, count=count)

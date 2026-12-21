@@ -214,18 +214,20 @@ def cmd_link(args) -> int:
 
 
 def cmd_disasm(args) -> int:
+    start = getattr(args, "start", None)
+    count = getattr(args, "count", None)
     try:
         data = Path(args.file).read_bytes()
         if data[:4] == EXE_MAGIC:
-            text = disassemble_executable(data)
+            text = disassemble_executable(data, start_addr=start, count=count)
             if args.info:
                 print(describe_executable(data))
         elif data[:4] == OBJ_MAGIC:
-            text = disassemble_object(read_object(data))
+            text = disassemble_object(read_object(data), start_addr=start, count=count)
         else:
             # Raw binary: treat as code at load address.
             from .disasm import disassemble_code
-            text = disassemble_code(data, args.load)
+            text = disassemble_code(data, args.load, start_addr=start, count=count)
         if args.output:
             Path(args.output).write_text(text + "\n", encoding="utf-8")
     except (FormatError, ValueError, OSError) as exc:
@@ -564,6 +566,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("-o", "--output")
     sp.add_argument("--load", type=lambda x: int(x, 0), default=DEFAULT_LOAD_ADDR)
     sp.add_argument("--info", action="store_true")
+    sp.add_argument("--start", type=lambda x: int(x, 0),
+                   help="first address to disassemble")
+    sp.add_argument("--count", type=int, help="maximum number of instructions")
     sp.set_defaults(func=cmd_disasm)
 
     sp = sub.add_parser("info", help="show executable or object metadata")
