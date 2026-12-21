@@ -547,3 +547,41 @@ Rohwort oder Neudekodierung greift derselbe Decode-Pfad wie bisher. `step()`,
 - Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
   Quellen: `build/benchmarks_before_schedlookup.json`, `build/benchmarks_after_schedlookup.json`.
+
+## 17. Abschlussmessung Boot-Pfad und TD-09-Abschluss (Messstand 21.12.2026)
+
+### cProfile Boot (`exit\n`, 1.905.910 Schritte, nach PR #27)
+
+| Funktion | tottime | Anteil | Aufrufe |
+|---|---:|---:|---:|
+| `Machine.run` | 0,664 s | 86,2 % | 1 |
+| `Struct("<I").unpack_from` | 0,086 s | 11,1 % | 1.951.492 |
+| `Machine.step` | 0,004 s | 0,5 % | 4.428 |
+| `isa.s20` / `isa.s16` | 0,003 s | 0,4 % | 49.845 |
+| `Machine._execute` | 0,002 s | 0,3 % | 3.162 |
+
+Profilierte Gesamtzeit 0,770 s. Außerhalb der Kernschleife (`run`) und des einen
+Fetch-Aufrufs (`Struct("<I").unpack_from`, Teil des Instruktions-Fetch und seit
+PR #27 gebunden) bleiben 0,020 s bzw. 2,6 % — alle übrigen Funktionen liegen
+unter 5 %. Bei `boot + run fib.gx` (1,092 s profiliert): `run` 0,871 s (79,8 %),
+`unpack_from` 0,111 s (10,2 %), `step` 0,045 s (4,1 %), `_execute` 0,027 s (2,5 %),
+alle weiteren unter 1 %.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+
+| Metrik | Wert |
+|---|---:|
+| Boot bis Shell-`exit` | 0,629 s / 3,032 M Zyklen/s / 1.905.910 Zyklen |
+| Boot + `run fib.gx` | 0,851 s / 2,803 M Zyklen/s / 2.385.768 Zyklen |
+| Scheduler 2× `fib.gx`, Median | 1,127 s (103 Switches, 100 Timer-IRQs, 1 Yield, 2 Programme) |
+| CPU-Interpretation (best) | 2,747 Mio. Instr./s |
+| Debugger-Profil `fib.gx` | 0,978 Mio. Schritte/s |
+
+- Determinismus unverändert: `retired` = Zyklen, Exit 0, Ausgabelängen 596 / 833
+  Byte, Exit-Code 0. Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Entscheidung: Der Rest unterhalb von Kernschleife und Fetch liegt mit 2,6 %
+  unter 5 %. Keine weitere Code-Änderung im Python-Interpreter; TD-09 ist damit
+  ausgereizt und in `TECHNICAL_DEBT.md` mit Verweis auf Abschnitt 16 geschlossen.
+  Weitere Gewinne brauchen echte Block-/JIT-/C-Ausführung. Quelle:
+  `build/benchmarks_final_boot.json`.

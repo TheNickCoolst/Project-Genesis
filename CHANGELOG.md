@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Abschlussmessung Boot-Pfad, TD-09 geschlossen)
+
+### Dokumentation (keine Code-Änderung)
+- Letzte cProfile-Messung des Boot-Pfads (`exit\n`, 1.905.910 Schritte): `Machine.run`
+  0,664 s (86,2 %), gebundenes `Struct("<I").unpack_from` 0,086 s (11,1 %),
+  `Machine.step` 0,004 s (0,5 %), `isa.s20`/`s16` je 0,4 %, `Machine._execute`
+  0,3 %. Außerhalb von Kernschleife und Fetch bleiben 0,020 s (2,6 %) — unter 5 %.
+- `python3 -m tools.bench` (gleiches O1-Image `c11880e7…af32`): Boot 0,629 s
+  (3,032 M Zyklen/s), Boot+fib 0,851 s (2,803 M Zyklen/s), Scheduler 1,127 s,
+  CPU 2,747 Mio. Instr./s, Debug-Profil 0,978 Mio. Schritte/s. Zyklen 1.905.910 /
+  2.385.768, `retired` identisch, Ausgaben 596 / 833 Byte, Exit 0, Image-SHA256
+  unverändert.
+- `BENCHMARKS.md` Abschnitt 17 ergänzt; `TECHNICAL_DEBT.md` TD-09 als im
+  Python-Interpreter ausgereizt geschlossen mit Verweis auf Abschnitt 16. Weitere
+  Gewinne brauchen Block-/JIT-/C-Ausführung.
+- Keine Code-Änderung, daher keine neue Testsuite nötig; letzter Stand 207/207 in
+  107,3 s (PR #27). Quelle: `build/benchmarks_final_boot.json`.
+
 ## Unveröffentlicht — 21.12.2026 (Scheduler-Profil: Decode-Lookup in `Machine.run`)
 
 ### Interpreter (`genesis/cpu.py`, nur Decode-Lookup in `run()`)
