@@ -592,6 +592,7 @@ fn shell_is_builtin(name: ptr) -> bool {
     if str_eq(name, "kill") { return true; }
     if str_eq(name, "sh") { return true; }
     if str_eq(name, "fsck") { return true; }
+    if str_eq(name, "df") { return true; }
     if str_eq(name, "history") { return true; }
     if str_eq(name, "clear") { return true; }
     if str_eq(name, "sysinfo") { return true; }
@@ -1144,6 +1145,7 @@ fn shell_dispatch() {
         puts("  sh <script>          run a shell script file\n");
         puts("  source <script>      run a shell script in the current shell\n");
         puts("  fsck                 check filesystem integrity\n");
+        puts("  df                   show data blocks used and free\n");
         puts("  history              show recent commands\n");
         puts("  clear                clear the terminal\n");
         puts("  sysinfo              hardware and timer information\n");
@@ -2198,6 +2200,14 @@ fn shell_dispatch() {
     }
     if cmd_is("fsck") {
         fs_check();
+        return;
+    }
+    if cmd_is("df") {
+        if arg_count > 1 {
+            usage("df");
+            return;
+        }
+        fs_df();
         return;
     }
     if cmd_is("history") {

@@ -1,5 +1,33 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (FS: df für belegte und freie Blöcke)
+
+### Dateisystem und Shell (`os/fs.gen`, `os/shell.gen`)
+- **`df` `#36`:** Neues `fs_df` liest Superblock und Bitmap. Die Ausgabe zeigt
+  Datenblöcke gesamt, belegt, frei und Blockgröße:
+  `filesystem  data_blocks  used  free  block_bytes` /
+  `GFS1        2032  398  1634  512`.
+  Fehler: `usage: df` bei Argumenten, `df: filesystem not mounted (code N)`
+  ohne gültiges Dateisystem, `df: I/O error` und `df: invalid superblock`.
+  Keine neuen statischen Arrays; es werden `secbuf` und `bm` genutzt.
+  `which` und Help kennen `df` als Builtin.
+- **`sort` `#19` und `uniq` `#20`:** Bereits vorhanden (Datei und Pipeline-
+  Eingabe) und durch `test_shell_sort_and_uniq` abgedeckt. Keine Änderung.
+
+### Tests
+- Neuer Boot-Test `test_shell_df_blocks_and_recovery_error`: `df` im Normal-
+  fall (398 belegte Blöcke), Pipes `df | grep GFS1` und `df | head 1`,
+  `usage: df`, Zähler nach `seq > Datei`, `write`, `touch`, `mkdir`, `rmdir`
+  und `rm`, Abgleich mit `fsck blocks=398`.
+- Recovery-Test erweitert: bei kaputtem Dateisystem liefert `df`
+  `df: filesystem not mounted (code 2)`.
+- Neuer FS-Test `test_bitmap_block_accounting`: Bitmap-Zähler folgt
+  Datei-Anlage und -Löschung (inkl. root-Verzeichnisblock) korrekt.
+- Volle lokale Suite nach dieser Änderung: 190/190 grün in 288,4 s.
+- Kernel 253.768 B (Code 163.948, Daten 89.784), 7.384 B frei vor LBA 512;
+  Image-SHA256
+  `3e9c2318874f7550581f9243b9361b6d090d827e0f0af8c59523d66c2504611f`.
+
 ## Unveröffentlicht — 21.12.2026 (Kernel-Speicher: source nutzt fbuf, Grenzfall-Tests)
 
 ### Kernel-Speicherplatz (`os/shell.gen`)
