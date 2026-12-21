@@ -500,3 +500,50 @@ aufzurufen. Bei nicht-deterministischem Betrieb bleibt der bisherige Aufruf übe
 - Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
   Quellen: `build/benchmarks_before_slowpath.json`, `build/benchmarks_after_timercheck.json`.
+
+## 16. Scheduler-Profil: Rest-Anteile über 5 % (Messstand 21.12.2026)
+
+### cProfile-Befund (vor der Änderung, Scheduler-Skript, 2.962.732 Schritte)
+
+| Funktion | tottime | Anteil | Aufrufe |
+|---|---:|---:|---:|
+| `Machine.run` | 1,306 s | 71,9 % | 1 |
+| `_struct.unpack_from` | 0,167 s | 9,2 % | 3.292.239 |
+| `dict.get` | 0,151 s | 8,3 % | 3.002.156 |
+| `Machine.step` | 0,089 s | 4,9 % | 125.951 |
+| `Machine._execute` | 0,055 s | 3,0 % | 123.288 |
+
+`unpack_from` (9,2 %) und `dict.get` (8,3 %) liegen beide über der 5-%-Schwelle,
+deshalb wird der Instruction-Fetch/Lookup im `run()`-Loop angepasst.
+
+### Änderung: nur der Decode-Lookup in `Machine.run()`
+
+`run()` nutzt jetzt ein gebundenes `struct.Struct("<I").unpack_from` statt des
+Format-parsenden `struct.unpack_from`, und den Cache-Zugriff per direktem
+`icache[pc]` mit `KeyError`-Fallback statt `icache.get(pc)`. Bei unverändertem
+Rohwort oder Neudekodierung greift derselbe Decode-Pfad wie bisher. `step()`,
+`_execute()`, `Debugger` und `isa` wurden nicht geändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 0,659 s / 2,892 M Zyklen/s | **0,617 s / 3,092 M Zyklen/s** | −6,5 % (1,07×) |
+| Boot + `run fib.gx` | 0,898 s / 2,658 M Zyklen/s | **0,837 s / 2,850 M Zyklen/s** | −6,7 % (1,07×) |
+| Scheduler 2× `fib.gx`, Median | 1,174 s | **1,116 s** | −4,9 % |
+| CPU-Interpretation (best) | 2,664 Mio. Instr./s | **2,779 Mio. Instr./s** | +4,3 % |
+| Debugger-Profil `fib.gx` | 0,995 Mio. Schritte/s | **1,004 Mio. Schritte/s** | +0,9 % |
+| cProfile Scheduler gesamt | 1,816 s | **1,501 s** | −17,3 % |
+
+- cProfile nach der Änderung (Scheduler): `run` 1,154 s (76,8 %), gebundenes
+  `Struct.unpack_from` 0,141 s (9,4 %), `step` 0,088 s (5,9 %), `_execute` 0,054 s
+  (3,6 %); `dict.get` nur noch 0,008 s (0,5 %) bei 128.694 Aufrufen.
+- Determinismus unverändert: Boot-Zyklen 1.905.910 / `retired` identisch; Boot+fib
+  Zyklen 2.385.768; Scheduler 2.962.732 Zyklen/`retired`; Ausgabelängen 596 / 833 /
+  1.597 Byte und SHA256 `2e556495…8a34` / `609d2b8b…8bcb` / `a7ae0f06…831b`
+  identisch; Exit-Code 0. Scheduler: 2 Programme, 103 Switches, 100 Timer-IRQs,
+  1 Yield, 28.764 Zyklen/Switch. CPU-Benchmark: 400.004 Schritte.
+- Volle Suite: 207/207 grün in 107,3 s (Testausführung 104,0 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+  Quellen: `build/benchmarks_before_schedlookup.json`, `build/benchmarks_after_schedlookup.json`.
