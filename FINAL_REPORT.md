@@ -1,12 +1,15 @@
 # FINAL REPORT — PROJECT GENESIS 0.1.0
 
 Datum: 18.12.2026; aktualisiert 19.12.2026 (100-Punkte-Paket, Review-Fixes,
-O3-vs-O2-Benchmark) und 20.12.2026 (User-Mode-Erzwingung, Syscall-ABI,
-Prozessverwaltung, Round-Robin-Scheduler). Dies ist ein ehrlicher Checkpoint des ersten
+O3-vs-O2-Benchmark), 20.12.2026 (User-Mode-Erzwingung, Syscall-ABI,
+Prozessverwaltung, Round-Robin-Scheduler) und 21.12.2026 (Test-/Build-Zahlen und
+Lauf-Metadaten aktualisiert; Funktionsbeschreibungen unten beschreiben den
+Checkpoint 20.12.2026, aktueller Stand in `CHANGELOG.md`, `PROJECT_STATE.md`,
+`BENCHMARKS.md`). Dies ist ein ehrlicher Checkpoint des ersten
 funktionierenden Projektstands, **nicht** die Fertigstellung des auf 336 Stunden und
 langfristige Forschung angelegten Gesamtauftrags. Alle Zahlen sind gemessen und in
-`build/test_results.json`/`build/test_results_fast.json` (20.12.2026),
-`build/benchmarks.json` (Vollsuite 18.12.2026), `build/compiler_bench.json` sowie
+`build/test_results.json` (21.12.2026)/`build/test_results_fast.json` (historisch),
+`build/benchmarks_final_boot.json` (21.12.2026), `build/benchmarks.json` (Vollsuite 18.12.2026), `build/compiler_bench.json` sowie
 `build/ir_o2.json`/`build/ir_o3.json` (19.12.2026) gespeichert; Benchmarks wurden nach
 den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
 
@@ -41,8 +44,8 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
   im Gast gerendert, Screenshots `build/desktop.png`, `build/shapes.png`.
 - **Dokumentation:** alle 30 geforderten Dokumente, Benutzer- und Entwicklerhandbuch,
   maschinenlesbarer Zustand `project_state.json`.
-- **Tests:** **179/179 bestanden** (0 fehlgeschlagen, 0 Fehler, 0 übersprungen) im
-  Lauf vom 20.12.2026T23:15:05Z (237,843 s; `build/test_results.json`; Signale/Kill,
+- **Tests:** **208/208 bestanden** (0 fehlgeschlagen, 0 Fehler, 0 übersprungen) im
+  Lauf vom 2026-12-21T08:51:37Z (106,614 s; `build/test_results.json`; Signale/Kill,
   IPC-Warteschlangen mit blockierendem Empfang und Heap-`free` ergänzt; davor 178/178
   mit Prioritäten/Zeitlimits/IPC) — ursprünglich
   vollständigen Lauf in 323,439 s inkl. Auto-Rebuild (Fast-Lauf 174 bestanden/2
@@ -76,17 +79,18 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
   −1,44 % (`fib` 15.006 → 14.790, `sort` 42.550 → 42.447, `desktop` 1.336.016 →
   1.332.604, `shapes` 2.682.424 → 2.654.972); Exit, Frames und Ausgaben identisch,
   Spill-Zahlen unverändert.
-- **Build (Stand 20.12.2026):** `build/genesis.img` 1.310.720 Byte, SHA256
-  `422d86aa39c53c87a7dfd4706de0d8c65fb96cfe3bc91b7c6ed1300539b4b08e`; Kernel 123.232 Byte
-  (Code 74.684, Daten 48.512); Bootloader 435 Byte; 8 Apps, 12 Root-Dateien, fsck clean.
-  Benchmarks nach den User-Mode-Änderungen nicht neu gemessen.
+- **Build (Stand 21.12.2026):** `build/genesis.img` 1.310.720 Byte, SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`; Kernel 243.448 Byte
+  (Code 153.564, Daten 89.848); Bootloader 435 Byte; 8 Apps, 12 Root-Dateien, fsck clean.
+  Aktuelle Benchmarks siehe `BENCHMARKS.md` Abschnitte 13–17 (21.12.2026: Boot 0,629 s,
+  CPU 2,747 Mio. Inst./s, Scheduler 1,127 s).
 
 ## 2. Objektive Bewertung nach Kriterien (Abschnitt 43)
 
 | Kriterium | Einschätzung | Begründung |
 |---|---|---|
 | Technische Eigenständigkeit | **hoch für den Kern** | ISA, VM, Assembler, Linker, Sprache, Compiler, Bootloader, OS, FS, Shell, GUI-Demo und Apps sind eigenständig; Host bleibt Python. Kein bestehendes OS/Compiler umbenannt. |
-| Korrektheit | **gut im getesteten Umfang** | 179 grüne Tests inkl. IR-/O3-Differentialtests, Fuzzing, fsck-Strukturprüfungen sowie User-Mode-/Isolations-/Syscall-/Scheduler-/Slot-Wiederverwendungs-Tests; Grenzen: kleine Testmenge, keine Coverage, Gast-Verzeichnisoperationen nur auf Root-Ebene, GUI mit IR nicht pixelweise verglichen. |
+| Korrektheit | **gut im getesteten Umfang** | 208 grüne Tests inkl. IR-/O3-Differentialtests, Fuzzing, fsck-Strukturprüfungen sowie User-Mode-/Isolations-/Syscall-/Scheduler-/Slot-Wiederverwendungs-Tests; Grenzen: kleine Testmenge, keine Coverage, Gast-Verzeichnisoperationen nur auf Root-Ebene, GUI mit IR nicht pixelweise verglichen. |
 | Stabilität | **mittel** | Boot/Shell/Apps/FS stabil in Tests; User-Faults beenden nur den Prozess (Shell läuft weiter), Kernel-Faults paniken; Stack-Überläufe bleiben ungeschützt, kein Heap, keine MMU. |
 | Sicherheit | **mittel** | Host-Isolation über VM, Base-and-Bound-User-Mode mit MMIO-Sperre und privilegierten Instruktionen/CSRs (CPU- und Boot-Tests), Slot-Nullung bei Wiederverwendung und `SCRATCH`-Nullung beim Wechsel (Boot-Test), Format-/Bounds-Validierung, FNV-Erkennung; Grenzen: kein Paging/NX/W^X, FNV statt Signatur, keine Dateirechte/Capabilities/Krypto. |
 | Performance | **niedrig (Interpreter)** | ~0,5 Mio. Instruktionen/s; GUI im O1-Image nicht interaktiv; kein JIT; lineare Regalloc im IR-Backend ab O2 senkt App-Instruktionen um 62–88 %. Gemessen, nicht geschätzt. |
@@ -114,7 +118,7 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
 | 9 | Hardwarekompatibilität | **nicht erreicht** | Keine HDL-Beschreibung/Testbench. |
 | 10 | Reproduzierbares Ökosystem | **teilweise** | Dokumente/JSON/deterministische Tests; Abdeckung, CI, Bitreproduzierbarkeit, viele Ökosystemteile offen. |
 
-Weitere Auftragspunkte: mindestens 1.000 Tests **nicht erreicht** (179 substanzielle);
+Weitere Auftragspunkte: mindestens 1.000 Tests **nicht erreicht** (208 substanzielle);
 150+ Entwicklungsiterationen **nicht dokumentiert/erreicht** (keine erfundene Zählung;
 die tatsächliche Arbeit umfasste viele Implementierungs-/Fixschritte in einer Sitzung);
 30/90/365-Tage-Plan vollständig; Pflichtdokumente vollständig; Netz/PKG/IDE/DB/HDL/
@@ -188,7 +192,7 @@ Der Stand ist ein **zusammenhängender, tatsächlich lauffähiger virtueller Com
 Ein selbstgebauter Bootloader startet einen selbstgebauten Kernel, dieser mountet ein
 selbstgebautes Dateisystem, führt eine native Shell und acht in der eigenen Sprache
 geschriebene Apps aus – inklusive echtem Gast-Framebuffer-Rendering. Die Kette ist durch
-179 Tests, Screenshots und Benchmarks belegt; Apps laufen seit 20.12.2026 erzwungen im
+208 Tests, Screenshots und Benchmarks belegt; Apps laufen seit 20.12.2026 erzwungen im
 User-Mode in getrennten Slots mit Syscall-ABI, Round-Robin-Timer-Scheduler, Slot-Nullung
 bei Wiederverwendung und `SCRATCH`-Nullung beim Wechsel; der
 Compiler nutzt ab O2 eine eigene IR mit CFG und linearer Registerallokation und ab O3

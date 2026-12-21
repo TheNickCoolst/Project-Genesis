@@ -87,6 +87,27 @@ class TestTestRunner(unittest.TestCase):
             r"\| `tests/(test_\w+)\.py` \| \*{0,2}(\d+)\*{0,2} \|", results)}
         self.assertEqual(documented, modules)
 
+        project_state = (ROOT / "PROJECT_STATE.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\*\*(\d+)/\d+ bestanden\*\*", project_state), [str(count)])
+        breakdown = re.findall(
+            r"\*\*Tests gesamt (\d+):\*\*\s+ISA (\d+), CPU (\d+), Toolchain (\d+), Sprache (\d+), "
+            r"FS (\d+), Debugger (\d+),\s+Boot (\d+).*?CLI (\d+), Runner (\d+)",
+            project_state, re.S)
+        self.assertEqual(len(breakdown), 1)
+        total, isa, cpu, toolchain, lang, fs, debug, boot, cli, runner = (int(v) for v in breakdown[0])
+        self.assertEqual(total, count)
+        self.assertEqual(
+            {"test_isa": isa, "test_cpu": cpu, "test_toolchain": toolchain, "test_lang": lang,
+             "test_fs": fs, "test_debug": debug, "test_boot": boot, "test_cli": cli,
+             "test_runner": runner},
+            modules)
+
+        final_report = (ROOT / "FINAL_REPORT.md").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\*\*(\d+)/\d+ bestanden\*\*", final_report), [str(count)])
+        self.assertEqual(re.findall(r"(\d+) grüne Tests", final_report), [str(count)])
+        self.assertEqual(re.findall(r"\((\d+) substanzielle\)", final_report), [str(count)])
+        self.assertEqual(re.findall(r"durch\s+(\d+)\s+Tests", final_report), [str(count)])
+
 
 if __name__ == "__main__":
     unittest.main()

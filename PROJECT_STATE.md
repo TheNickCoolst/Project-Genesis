@@ -1,29 +1,26 @@
 # PROJEKTZUSTAND (menschenlesbar)
 
-Maschinenlesbare Fassung: `project_state.json`. Stand: **20.12.2026**, Version 0.1.0.
-Arbeitsbranch `freebuff/01eb983c48590307f5fbc2ee`; alle Änderungen sind uncommittet,
-nichts wurde gepusht.
+Maschinenlesbare Fassung: `project_state.json`. Stand: **21.12.2026**, Version 0.1.0.
+Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
 
 ## Letzte funktionierende Version
 
 - Build: `build/genesis.img`, 1.310.720 Byte, SHA256
-  `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d` (`opt_level 1`).
-- Kernel: 161.984 Byte (Code 105.480, Daten 56.464), Entry `0x00010000`.
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32` (`opt_level 1`).
+- Kernel: 243.448 Byte (Code 153.564, Daten 89.848), Entry `0x00010000`.
 - Bootloader: 435 Byte (Limit 512). Apps: 8 (Inodes 6–13), Root: 12 Dateien, GFS1 fsck clean.
-- Tests: **179/179 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
-  217,322 s im vollständigen Lauf (`build/test_results.json`, 20.12.2026T23:26:04Z).
-- Fast-Lauf: **177 bestanden, 2 übersprungen** (GUI/3D), 143,809 s
-  (`build/test_results_fast.json`, 20.12.2026T23:21:34Z).
-- Benchmarks: `build/benchmarks.json` (Vollsuite, Messstand 18.12.2026: CPU 0,514
-  Mio. Inst./s, Boot 1,383 s, Desktop 24,57 s/Frame, Shapes 47,49 s/6 Frames,
-  GFS-Host-Write 484 MiB/s); IR-Vorher/Nachher in `build/ir_before.json`/
-  `build/ir_after.json` (`BENCHMARKS.md` Abschnitt 4). Compiler/IR (19.12.2026):
-  `build/compiler_bench.json`, `build/ir_o2.json`, `build/ir_o3.json` (O3 gegen O2:
-  Größe −0,53 bis −1,05 %, dynamische Instruktionen −0,24 bis −1,44 %). **Nach den
-  User-Mode-/Scheduler-Änderungen und die Review-Härtung (20.12.2026) wurde kein
-  Benchmark neu gemessen**;
-  die alten Messstände bleiben datierte Vergleichsbasis, es gibt keine neuen
-  Performance-Behauptungen und keine Scheduler-/Kontextwechsel-Benchmarks.
+- Tests: **208/208 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
+  106,614 s im vollständigen Lauf (`build/test_results.json`,
+  `2026-12-21T08:51:37.681432+00:00`).
+- Fast-Lauf: überspringt die beiden GUI/3D-Tests (`--fast`; kein neuer Fast-Lauf
+  erfasst, `build/test_results_fast.json` ist historisch).
+- Benchmarks (21.12.2026, `build/benchmarks_final_boot.json`, O1-Image `c11880e7…af32`):
+  CPU 2,747 Mio. Inst./s, Boot bis Shell-`exit` 0,629 s, Boot+fib 0,851 s, Scheduler
+  (2× `fib.gx`) 1,127 s, Debug-Profil 0,978 Mio. Schritte/s; Details und
+  Vorher/Nachher in `BENCHMARKS.md` Abschnitte 13–17. Ältere Messstände
+  (`build/benchmarks.json`, `build/ir_*.json`, `build/compiler_bench.json`) bleiben
+  datierte Vergleichsbasis; GUI-Läufe (`--with-gui`) wurden nach den Änderungen
+  nicht neu gemessen.
 - Screenshots: `build/desktop.png`, `build/shapes.png` (Gast-Framebuffer).
 - Letzter Commit: siehe `git log -1`.
 
@@ -85,10 +82,10 @@ nichts wurde gepusht.
   Auto-Rebuild), Benchmark-Suite (`--ir-only`, `--ir-backend`, `--ir-opt {2,3}`).
 - CLI (9 Tests; 14 Unterbefehle), Datei-/Format-/Compile-/Link-/Fsck-Fehler ohne
   Traceback.
-- **Tests gesamt 179:** ISA 18, CPU 46, Toolchain 20, Sprache 40, FS 20, Debugger 4,
-  Boot 17 (neu: Isolation/Fault-Recovery/Syscall-ABI, Round-Robin-Timer-Präemption
+- **Tests gesamt 208:** ISA 18, CPU 50, Toolchain 20, Sprache 48, FS 21, Debugger 6,
+  Boot 33 (u. a. Isolation/Fault-Recovery/Syscall-ABI, Round-Robin-Timer-Präemption
   inkl. `sysinfo`-Faults, Yield/`wait PID`/Reap, 7-Slot-Grenze, Slot-Wiederverwendung
-  mit Nullung und `SCRATCH=0`), CLI 9, Runner 2.
+  mit Nullung und `SCRATCH=0`), CLI 9, Runner 3.
 - 30 Pflichtdokumente + Benutzer-/Entwicklerhandbuch + Projektzustand +
   `WORK_ITEMS_100.md` (100/100 Punkte erledigt); Doku am 20.12.2026 auf User-Mode/
   Scheduler/Review-Härtung/176 Tests synchronisiert; 20.12.2026 zweite Runde mit
@@ -191,7 +188,7 @@ nichts wurde gepusht.
 
 ## Bekannte Fehler / Einschränkungen
 
-- Keine fehlschlagenden Tests (179/179 voll, 177+2 übersprungen fast); bekannte
+- Keine fehlschlagenden Tests (208/208 voll; Fast-Lauf überspringt die 2 GUI/3D-Tests); bekannte
   funktionale Grenzen (Details `LIMITATIONS.md`, `TECHNICAL_DEBT.md`, `ERRORS.md`):
   Gast-Verzeichnisoperationen nur auf Root-Ebene; Root im Boot-Image nach 16 Einträgen
   voll; keine MMU/Threads/IPC/Signale, kein Heap-`free`, nur 1 Writer/4 fds, Write-Open
@@ -217,7 +214,7 @@ Zeitlimits, IPC-Warteschlangen mit blockierendem Empfang, Signale/Kill und
 Scheduler-Benchmark sind umgesetzt und getestet (Syscalls 11–20, Boot-Tests
 `test_user_file_syscalls_heap_and_error_codes`,
 `test_scheduler_priorities_time_limits_and_mailbox_ipc` und
-`test_signals_blocking_ipc_and_heap_free`; Belege 179/179 in `build/test_results.json`,
+`test_signals_blocking_ipc_and_heap_free`; Belege 208/208 in `build/test_results.json`,
 Scheduler-Messung in `build/benchmarks.json` vom 22:58:03Z). Als Nächstes: Threads,
 MLFQ/Fairness, Signal-Handler, Heap-Koaleszenz/`realloc`; danach MMU/Paging mit
 Guard-Seiten/W^X; außerdem Schreiben in Unterverzeichnisse, mehrere Writer,
