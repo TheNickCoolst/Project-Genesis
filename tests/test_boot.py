@@ -957,6 +957,86 @@ class TestBootIntegration(unittest.TestCase):
         for gone in ("nums.txt", "fmt.txt", "sd", "d"):
             self.assertNotIn(gone, names)
 
+    def test_shell_seq_printf_source_edges(self):
+        script = (
+            "seq -2 2\n"
+            "seq 2 -1 -1\n"
+            "seq 0\n"
+            "seq 5 abc 9\n"
+            "seq 1 0 -1\n"
+            "printf %d:%x -42 -255\n"
+            "printf a\\tb\n"
+            "printf a\\\\b\n"
+            "printf a\\qb\n"
+            "printf %c\n"
+            "printf %s\n"
+            "printf %s-%s x\n"
+            "seq 2 4 >> app.txt\n"
+            "cat app.txt\n"
+            "seq 5 6 >> app.txt\n"
+            "cat app.txt\n"
+            "printf %d\\n 9 >> app.txt\n"
+            "cat app.txt\n"
+            "rm app.txt\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        self.assertEqual(body_of("seq -2 2"), "-2\n-1\n0\n1\n2\n")
+        self.assertEqual(body_of("seq 2 -1 -1"), "2\n1\n0\n-1\n")
+        self.assertEqual(body_of("seq 0"), "")
+        self.assertEqual(body_of("seq 5 abc 9"), "seq: invalid number: abc\n")
+        self.assertEqual(body_of("seq 1 0 -1"), "seq: step must not be zero\n")
+        self.assertEqual(body_of("printf %d:%x -42 -255"), "-42:-ff")
+        self.assertEqual(body_of("printf a\\tb"), "a\tb")
+        self.assertEqual(body_of("printf a\\\\b"), "a\\b")
+        self.assertEqual(body_of("printf a\\qb"), "a\\qb")
+        self.assertEqual(body_of("printf %c"), "")
+        self.assertEqual(body_of("printf %s"), "")
+        self.assertEqual(body_of("printf %s-%s x"), "x-")
+        self.assertEqual(body_of("seq 2 4 >> app.txt"), "")
+        self.assertEqual(body_of("cat app.txt"), "2\n3\n4\n")
+        self.assertEqual(body_of("seq 5 6 >> app.txt"), "")
+        self.assertEqual(body_of("cat app.txt", 1), "2\n3\n4\n5\n6\n")
+        self.assertEqual(body_of("printf %d\\n 9 >> app.txt"), "")
+        self.assertEqual(body_of("cat app.txt", 2), "2\n3\n4\n5\n6\n9\n")
+        self.assertEqual(body_of("rm app.txt"), "removed app.txt\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+        self.assertNotIn("app.txt", {e["name"] for e in fs.list_dir()})
+
+    def test_shell_source_rejects_oversized_script(self):
+        disk = bytearray(load_disk())
+        fs = extract_fs(bytes(disk))
+        big = b"echo x\n" * 2000
+        self.assertGreater(len(big), 2304 * 4)
+        fs.add_file("big.sh", big, parent=1)
+        fs_start = FS_LBA * BLOCK
+        disk[fs_start:fs_start + len(fs.data)] = fs.data
+        m = boot("source big.sh\nsh big.sh\nfsck\nexit\n",
+                 disk=bytes(disk), max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        self.assertEqual(out.count("source: script too large\n"), 2)
+        self.assertIn("fsck: clean", out)
+        fs2 = extract_fs(bytes(m.disk))
+        self.assertEqual(fs2.fsck(quiet=True), 0)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))

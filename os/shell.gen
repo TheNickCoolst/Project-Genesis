@@ -20,7 +20,6 @@ var tok_start: [int; 8];
 var arg_count: int = 0;
 var text_buf: [int; 2048];
 var fbuf: [int; 2304];
-var script_buf: [int; 2304];
 var redir_buf: [int; 2048];
 var pipe_buf: [int; 2048];
 var pipe_count: int = 0;
@@ -2329,7 +2328,7 @@ fn shell_source(name: ptr) -> int {
     source_offsets[depth] = 0;
     let mut done: bool = false;
     while !done {
-        let mut bytes: int = fs_load_path(path, raw(addr(script_buf)), FBUF_WORDS * 4);
+        let mut bytes: int = fs_load_path(path, raw(addr(fbuf)), FBUF_WORDS * 4);
         if bytes < 0 {
             puts("source: cannot read script\n");
             done = true;
@@ -2339,7 +2338,7 @@ fn shell_source(name: ptr) -> int {
             if pos >= words {
                 done = true;
             } else {
-                let mut sb: int = raw(addr(script_buf));
+                let mut sb: int = raw(addr(fbuf));
                 let mut n: int = 0;
                 let mut stop: bool = false;
                 while pos < words && !stop {

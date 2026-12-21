@@ -255,6 +255,9 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(kentry["bytes"], len(kernel))
         self.assertGreater(kentry["code"], 0)
         self.assertGreater(kentry["data"], 0)
+        # Kernel payload starts at LBA 2 and must fit before GFS at LBA 512.
+        max_payload = (512 - 2) * 512
+        self.assertLessEqual(len(kernel) - 32, max_payload)
         for name, aentry in manifest["artifacts"].items():
             if name.startswith("apps/"):
                 app_data = (ROOT / "build" / name).read_bytes()

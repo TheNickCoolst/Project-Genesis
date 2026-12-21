@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Kernel-Speicher: source nutzt fbuf, Grenzfall-Tests)
+
+### Kernel-Speicherplatz (`os/shell.gen`)
+- **Limit gefunden:** Das Kernel-Image liegt zwischen LBA 2 und dem Dateisystem
+  bei LBA 512 (`tools/mkfs.py`, `FS_LBA = 512`). Damit passen maximal 510
+  Sektoren = 261.120 B Payload in den Boot-Bereich (261.152 B inkl. 32-B-Header).
+  Vorher: 260.888 B, also nur 264 B frei.
+- **9.216 B frei ohne Funktionsverlust:** Der doppelte Puffer `script_buf` ist
+  entfernt. `source` lädt sein Skript pro Zeile ohnehin neu und nutzt jetzt
+  `fbuf`. Kernel jetzt 251.672 B (Code 162.696, Daten 88.936), 9.480 B frei.
+
+### Tests
+- Neuer Boot-Test `test_shell_seq_printf_source_edges`: negative `seq`-Folgen,
+  `seq 0`, ungültige Zahl, Schritt 0, negative `%d`/`%x`, fehlende `%c`/`%s`,
+  Escapes `\t`, `\\` und unbekanntes Escape sowie `>>`-Append mit `seq` und
+  `printf` an eine bestehende Datei.
+- Neuer Boot-Test `test_shell_source_rejects_oversized_script`: injiziert ein
+  Skript über 9.216 B in das Disk-Image; `source` und `sh` melden
+  `source: script too large`.
+- `test_build_manifest_matches_artifacts` prüft jetzt, dass der Kernel-Payload
+  in den Boot-Bereich vor LBA 512 passt.
+- Volle lokale Suite nach dieser Änderung: 188/188 grün in 279,1 s.
+- Image-SHA256
+  `0e610da17a38938ed71391c3445af8ef61a752aab7ffa5f03b3b76067b995feb`.
+
 ## Unveröffentlicht — 21.12.2026 (Shell: seq, printf und source)
 
 ### Shell (`os/shell.gen`)
