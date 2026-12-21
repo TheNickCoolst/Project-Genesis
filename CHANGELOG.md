@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-14: Coverage-Werkzeug)
+
+### Tool und Tests
+- Neues Tool `tools/coverage.py`: misst mit der Standardbibliothek (`trace`) die
+  Zeilen-Coverage von `genesis/` während eines unittest-Laufs; `--pattern` wählt
+  Testdateien, `--json` schreibt die Zusammenfassung (Dateien, Zeilen, Prozent).
+- Neuer Test `test_coverage_tool_reports_line_coverage` in `tests/test_cli.py`
+  prüft Lauf, Ausgabe, JSON-Felder und Summen an `test_isa.py`.
+- Doku-Zahlen per `tools/sync_doc_counts.py` auf 219 Tests nachgezogen (CLI-Modul
+  19 → 20); `TECHNICAL_DEBT.md` TD-14 ergänzt (Coverage-Werkzeug vorhanden; offen:
+  Property-Tests, mehr generative Differentialprogramme, Power-Loss-Simulation,
+  Scheduler-Benchmark).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Volle lokale Suite: **219/219 grün in 110,6 s**; `tools/sync_doc_counts.py` hat
+  die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-24: Deterministisches Quellarchiv)
 
 ### Tool und Tests

@@ -307,6 +307,27 @@ class TestCLI(unittest.TestCase):
             self.assertIn(missing, lines[0])
             self.assertIn("genesis --help", lines[0])
 
+    def test_coverage_tool_reports_line_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "coverage.json"
+            r = subprocess.run(
+                [sys.executable, "tools/coverage.py", "--pattern", "test_isa.py",
+                 "--json", str(out)],
+                cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertRegex(r.stdout, r"TOTAL: \d+/\d+ lines \([\d.]+ %, \d+ tests, pattern test_isa\.py\)")
+            self.assertIn("genesis/isa.py: ", r.stdout)
+            data = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(data["pattern"], "test_isa.py")
+            self.assertTrue(data["tests_ok"])
+            self.assertGreaterEqual(data["tests_run"], 1)
+            isa = data["files"]["genesis/isa.py"]
+            self.assertGreater(isa["covered"], 0)
+            self.assertLessEqual(isa["covered"], isa["total"])
+            self.assertTrue(0.0 <= data["percent"] <= 100.0)
+            self.assertEqual(data["covered_lines"], sum(f["covered"] for f in data["files"].values()))
+            self.assertEqual(data["total_lines"], sum(f["total"] for f in data["files"].values()))
+
     def test_package_tool_builds_reproducible_archive(self):
         import tarfile
         with tempfile.TemporaryDirectory() as tmp:
