@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Clean, Trace, New App, Timing)
+
+### CLI und Tests
+- Neuer Befehl `genesis clean [--dry-run]`: entfernt `__pycache__`, `.pyc`,
+  `.coverage` und die erzeugten Quellarchive unter `build/`; versionierte
+  Build-Artefakte bleiben unangetastet.
+- Neuer Befehl `genesis trace <file>`: führt ein GEX1-Programm mit
+  Instruktions-Trace aus (gleiche Optionen wie `run` für Eingabe, Skript und
+  Schrittlimit).
+- Neuer Befehl `genesis new app <name> [--output PATH] [--force]`: erzeugt eine
+  kompilierbare App-Vorlage mit `fn main` und `use std;`; prüft den Namen und
+  überschreibt nur mit `--force`.
+- `genesis compile --timing`: gibt zusätzlich die Compiler-Wandzeit als
+  `compile time: ... s` aus.
+- Vier neue CLI-Tests für Clean, Trace, New App und Timing; Doku-Zahlen per
+  `tools/sync_doc_counts.py` nachgezogen.
+- `SPRINT_100.md`: Ideen 406, 410, 412 (CLI) und 232 (Toolchain) umgesetzt;
+  Fortschritt 7/100. Kein Emulator-/Kernel-Code geändert; Standard-Image unverändert.
+
 ## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: CLI-Trio)
 
 ### CLI, Test-Runner und Tests
