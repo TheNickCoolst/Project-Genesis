@@ -9,7 +9,7 @@ from tests.helpers import ROOT, assemble_object  # noqa: F401
 from genesis import isa
 from genesis.asm import Assembler, AssemblyError, preprocess
 from genesis.cpu import Machine, DEFAULT_LOAD_ADDR, SECTOR_SIZE
-from genesis.disasm import disassemble_executable, disassemble_object, disassemble_word
+from genesis.disasm import disassemble_code, disassemble_executable, disassemble_object, disassemble_word
 from genesis.formats import (
     FormatError, ObjectFile, Relocation, Section, Symbol, read_object, write_object,
     parse_executable, EXE_HEADER, EXE_MAGIC, R_BR16, R_ABS32, fnv1a32,
@@ -285,6 +285,24 @@ class TestFormatsAndDisassembler(unittest.TestCase):
         short = good[:10]
         with self.assertRaises(FormatError):
             parse_executable(short)
+
+    def test_executable_rejects_limit_and_partial_word_code_size(self):
+        good = make_gex(code=b"\x00\x00\x00\x7f" * 2, data=b"ABCD")
+        with self.assertRaises(FormatError):
+            parse_executable(good, max_code=4)
+        with self.assertRaises(FormatError):
+            parse_executable(good, max_data=3)
+        # Header claims a code segment that is not a whole number of words.
+        code = b"\x00\x00\x00\x7f\x00\x00"
+        pad = (-len(code)) % 16
+        payload = code + b"\x00" * pad
+        header = EXE_HEADER.pack(EXE_MAGIC, 1, 0x10000, 0x10000, len(code),
+                                 0x10000 + len(code) + pad, 0, fnv1a32(payload))
+        with self.assertRaises(FormatError):
+            parse_executable(header + payload)
+        # The disassembler rejects byte blobs that are not whole words.
+        with self.assertRaises(ValueError):
+            disassemble_code(b"\x00\x00\x00")
 
     def test_loader_rejects_out_of_range_image(self):
         exe = make_gex(load=0x3FFFF0, entry=0x3FFFF0, code=b"\x00\x00\x00\x7f" * 8)
