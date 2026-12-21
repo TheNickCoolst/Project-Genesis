@@ -86,15 +86,15 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 | 78 | 169 `match`-Ausdruck | Sprache | offen |
 | 79 | 173 Array-Literale | Sprache | offen |
 | 80 | 179 Labels und `goto` | Sprache | offen |
-| 81 | 221 Disassembler mit Labels | Toolchain | offen |
+| 81 | 221 Disassembler mit Labels | Toolchain | erledigt (Bestand, 21.12.2026 geprüft) |
 | 82 | 225 Symtab-Export | Toolchain | umgesetzt 21.12.2026 |
 | 83 | 226 `objdump` | Toolchain | umgesetzt 21.12.2026 |
 | 84 | 231 Map-Datei | Toolchain | offen |
 | 85 | 232 Compiler-Zeitmessung | Toolchain | umgesetzt 21.12.2026 |
 | 86 | 233 Größenreport pro Funktion | Toolchain | offen |
 | 87 | 234 `strip` für Symbole | Toolchain | offen |
-| 88 | 238 Hex-Patch im Debugger | Toolchain | offen |
-| 89 | 240 Profiler mit Hotspots | Toolchain | offen |
+| 88 | 238 Hex-Patch im Debugger | Toolchain | umgesetzt 21.12.2026 |
+| 89 | 240 Profiler mit Hotspots | Toolchain | umgesetzt 21.12.2026 |
 | 90 | 199 IR-Dump mit Nummern | Toolchain | offen |
 | 91 | 266 Panic-Screen mit Code | Kernel | offen |
 | 92 | 267 Kernel-Log-Ringpuffer | Kernel | offen |
@@ -109,9 +109,9 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 
 ## Fortschritt
 
-- 17/100 erledigt (Ideen 403, 407, 408, 406, 410, 412, 232, 420, 244, 251, 257, 440,
-  416, 245, 248, 225, 226).
+- 20/100 erledigt (Ideen 403, 407, 408, 406, 410, 412, 232, 420, 244, 251, 257, 440,
+  416, 245, 248, 225, 226, 221, 238, 240).
 - Sprint-Start: Cloud-CI führt die vollständige Testsuite bei jedem PR/Push aus
   (PR #47).
-- Nächste Schritte: CLI (414 Watch-Mode, 415 Farbausgabe), Toolchain (221 Labels,
-  233 Größenreport, 240 Hotspots) und Kernel (266 Panic-Screen, 267 Log-Ring).
+- Nächste Schritte: CLI (414 Watch-Mode, 415 Farbausgabe), Toolchain (233
+  Größenreport pro Funktion) und die offenen Sprache-/Shell-/Kernel-Ideen.
