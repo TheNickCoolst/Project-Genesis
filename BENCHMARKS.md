@@ -457,3 +457,46 @@ geladen. `Machine.step()`, `_execute()`, `Debugger` und `isa` wurden nicht geän
 - Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
   Quellen: `build/benchmarks_before_profile2.json`, `build/benchmarks_after_runloop.json`.
+
+## 15. Timer-Check im Slow-Path (Messstand 21.12.2026)
+
+### cProfile-Befund nach PR #24 (vor der Änderung)
+
+Profile für `run fib.gx\nexit\n` (2,39 Mio. Schritte, 1,385 s profiliert) und den
+Scheduler (`spawn fib.gx` ×2, 2,96 Mio. Schritte, 1,843 s profiliert): Im Slow-Path
+(User-Mode, Timer aktiv) rief jeder Schritt `_timer_pending()` auf, das wiederum
+`_timer_value()` aufrief. Das sind 44.685 / 44.788 Aufrufe bei boot+fib und
+89.370 / 89.576 Aufrufe beim Scheduler. Zusammen mit dem Decode-Cache und
+`step()` war das der verbleibende Check-Anteil pro Schritt.
+
+### Änderung: nur der Timer-Vergleich in `step()` und `run()`
+
+Wenn `deterministic` aktiv ist, vergleichen `step()` und die Kernel-Schleife in
+`run()` jetzt direkt `cycles >= compare` statt `_timer_pending()` → `_timer_value()`
+aufzurufen. Bei nicht-deterministischem Betrieb bleibt der bisherige Aufruf über
+`_timer_pending()` erhalten. Timer-IRQ, Traps, Zyklen und Ausgaben sind unverändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 0,652 s / 2,923 M Zyklen/s | **0,650 s / 2,931 M Zyklen/s** | −0,3 % |
+| Boot + `run fib.gx` | 0,885 s / 2,695 M Zyklen/s | **0,884 s / 2,700 M Zyklen/s** | −0,2 % |
+| Scheduler 2× `fib.gx`, Median | 1,176 s | **1,159 s** | −1,5 % |
+| CPU-Interpretation (best) | 2,640 Mio. Instr./s | **2,654 Mio. Instr./s** | +0,5 % |
+| Debugger-Profil `fib.gx` | 0,981 Mio. Schritte/s | **0,991 Mio. Schritte/s** | +1,1 % |
+| cProfile boot+fib gesamt | 1,385 s | **1,361 s** | −1,7 % |
+| cProfile Scheduler gesamt | 1,843 s | **1,822 s** | −1,1 % |
+
+- cProfile: `_timer_pending` und `_timer_value` verschwinden aus den Profilen
+  (44.685 / 44.788 bzw. 89.370 / 89.576 Aufrufe → 0); Gesamtaufrufe boot+fib
+  5.634.701 → 5.545.331, Scheduler 7.425.000 → 7.246.260.
+- Determinismus unverändert: Boot-Zyklen 1.905.910 / `retired` identisch; Boot+fib
+  Zyklen 2.385.768; Scheduler 2.962.732 Zyklen/`retired`; Ausgabelängen 596 / 833 /
+  1.597 Byte und SHA256 `2e556495…8a34` / `609d2b8b…8bcb` / `a7ae0f06…831b`
+  identisch; Exit-Code 0. Scheduler: 2 Programme, 103 Switches, 100 Timer-IRQs,
+  1 Yield, 28.764 Zyklen/Switch. CPU-Benchmark: 400.004 Schritte.
+- Volle Suite: 206/206 grün in 109,1 s (Testausführung 105,8 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+  Quellen: `build/benchmarks_before_slowpath.json`, `build/benchmarks_after_timercheck.json`.

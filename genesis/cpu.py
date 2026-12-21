@@ -673,9 +673,12 @@ class Machine:
         pc = self.pc & MASK32
         csr = self.csr
         status = csr[CSR_STATUS]
-        if (status & 2) and csr[CSR_TIMECMP] and self._timer_pending():
-            self._enter_trap(pc, EXC_TIMER, "timer interrupt")
-            return not self.halted
+        if status & 2:
+            compare = csr[CSR_TIMECMP]
+            if compare and (self.cycles >= compare if self.deterministic
+                            else self._timer_pending()):
+                self._enter_trap(pc, EXC_TIMER, "timer interrupt")
+                return not self.halted
         ram = self.ram
         ram_size = self.ram_size
         if not (status & 1) and not (pc & 3) and pc + 4 <= ram_size:
@@ -1431,7 +1434,9 @@ class Machine:
             unpack_from = _unpack_from
             pack_into = _pack_into
             status = csr[CSR_STATUS]
-            timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+            timecmp = csr[CSR_TIMECMP]
+            timer_check = bool((status & 2) and timecmp)
+            deterministic = self.deterministic
             halted = self.halted
             while steps < max_steps and not halted:
                 if (status & 1) or (pc & 3) or pc + 4 > ram_size:
@@ -1454,32 +1459,33 @@ class Machine:
                     cycles = self.cycles
                     retired = self.retired
                     status = csr[CSR_STATUS]
-                    timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+                    timecmp = csr[CSR_TIMECMP]
+                    timer_check = bool((status & 2) and timecmp)
                     continue
-                if timer_check:
+                if timer_check and (cycles >= timecmp if deterministic
+                                    else self._timer_pending()):
+                    self.pc = pc
                     self.cycles = cycles
-                    if self._timer_pending():
-                        self.pc = pc
-                        self.cycles = cycles
-                        self.retired = retired
-                        step()
-                        steps += 1
-                        if self.halted:
-                            pc = self.pc & MASK32
-                            cycles = self.cycles
-                            retired = self.retired
-                            break
-                        ram = self.ram
-                        ram_size = self.ram_size
-                        icache = self._icode
-                        csr = self.csr
-                        regs = self.regs
+                    self.retired = retired
+                    step()
+                    steps += 1
+                    if self.halted:
                         pc = self.pc & MASK32
                         cycles = self.cycles
                         retired = self.retired
-                        status = csr[CSR_STATUS]
-                        timer_check = bool((status & 2) and csr[CSR_TIMECMP])
-                        continue
+                        break
+                    ram = self.ram
+                    ram_size = self.ram_size
+                    icache = self._icode
+                    csr = self.csr
+                    regs = self.regs
+                    pc = self.pc & MASK32
+                    cycles = self.cycles
+                    retired = self.retired
+                    status = csr[CSR_STATUS]
+                    timecmp = csr[CSR_TIMECMP]
+                    timer_check = bool((status & 2) and timecmp)
+                    continue
                 if self.waiting_for_input:
                     self.waiting_for_input = False
                 word = unpack_from("<I", ram, pc)[0]
@@ -1620,7 +1626,8 @@ class Machine:
                     cycles = self.cycles
                     retired = self.retired
                     status = csr[CSR_STATUS]
-                    timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+                    timecmp = csr[CSR_TIMECMP]
+                    timer_check = bool((status & 2) and timecmp)
                     continue
                 pc = next_pc
                 cycles += 1
