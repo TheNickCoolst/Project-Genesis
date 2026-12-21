@@ -11,6 +11,8 @@ const VAR_VALUE_MAX: int = 63;
 const MAX_ALIASES: int = 8;
 const ALIAS_VALUE_MAX: int = 63;
 const MAX_ALIAS_DEPTH: int = 8;
+const MAX_SOURCE_DEPTH: int = 8;
+const SEQ_MAX: int = 256;
 
 var line: [int; 128];
 var tokens: [int; 128];
@@ -35,6 +37,10 @@ var alias_names: [int; 128];
 var alias_vals: [int; 512];
 var alias_count: int = 0;
 var alias_depth: int = 0;
+var source_depth: int = 0;
+var source_hashes: [int; 8];
+var source_offsets: [int; 8];
+var source_names: [int; 512];
 
 fn shell_tokenize(nwords: int) {
     let mut n: int = 0;
@@ -401,11 +407,159 @@ fn shell_rename_error(code: int) {
     }
 }
 
+fn shell_is_int(p: ptr) -> bool {
+    let mut a: int = raw(p);
+    let mut c: int = read32(a);
+    if c == 45 {
+        a += 4;
+        c = read32(a);
+    }
+    if c < 48 || c > 57 {
+        return false;
+    }
+    while c != 0 {
+        if c < 48 || c > 57 {
+            return false;
+        }
+        a += 4;
+        c = read32(a);
+    }
+    return true;
+}
+
+fn shell_invalid_number(cmd: ptr, arg: ptr) {
+    puts(cmd);
+    puts(": invalid number: ");
+    puts(arg);
+    println();
+}
+
+fn shell_seq_print(first: int, step: int, last: int) -> int {
+    let mut count: int = 0;
+    if step > 0 {
+        if first <= last {
+            count = (last - first) / step + 1;
+        }
+    } else {
+        if first >= last {
+            count = (first - last) / (0 - step) + 1;
+        }
+    }
+    if count > SEQ_MAX {
+        puts("seq: range too large (max 256)\n");
+        return 0 - 1;
+    }
+    let mut i: int = 0;
+    while i < count {
+        print_int(first + i * step);
+        println();
+        i += 1;
+    }
+    return count;
+}
+
+fn shell_print_hex_plain(v: int) {
+    let mut x: int = v;
+    if x < 0 {
+        putc(45);
+        x = 0 - x;
+    }
+    if x == 0 {
+        putc(48);
+        return;
+    }
+    let mut digits: [int; 8];
+    let mut n: int = 0;
+    while x > 0 && n < 8 {
+        let mut d: int = x % 16;
+        if d < 10 {
+            digits[n] = 48 + d;
+        } else {
+            digits[n] = 87 + d;
+        }
+        n += 1;
+        x = x / 16;
+    }
+    while n > 0 {
+        n -= 1;
+        putc(digits[n]);
+    }
+}
+
+fn shell_printf(fmt: ptr, first_arg: int) {
+    let mut fb: int = raw(fmt);
+    let mut i: int = 0;
+    let mut c: int = read32(fb);
+    let mut ai: int = first_arg;
+    while c != 0 {
+        if c == 92 {
+            let mut nxt: int = read32(fb + (i + 1) * 4);
+            if nxt == 110 {
+                putc(10);
+                i += 2;
+            } else if nxt == 116 {
+                putc(9);
+                i += 2;
+            } else if nxt == 92 {
+                putc(92);
+                i += 2;
+            } else {
+                putc(c);
+                i += 1;
+            }
+        } else if c == 37 {
+            let mut spec: int = read32(fb + (i + 1) * 4);
+            if spec == 37 {
+                putc(37);
+                i += 2;
+            } else if spec == 115 || spec == 100 || spec == 120 || spec == 99 {
+                if ai < arg_count {
+                    let mut ap: ptr = arg_ptr(ai);
+                    if spec == 115 {
+                        puts(ap);
+                    } else if spec == 100 {
+                        if shell_is_int(ap) {
+                            print_int(parse_int(ap));
+                        } else {
+                            putc(48);
+                        }
+                    } else if spec == 120 {
+                        if shell_is_int(ap) {
+                            shell_print_hex_plain(parse_int(ap));
+                        } else {
+                            putc(48);
+                        }
+                    } else {
+                        let mut ac: int = read32(raw(ap));
+                        if ac != 0 {
+                            putc(ac);
+                        }
+                    }
+                    ai += 1;
+                } else if spec == 100 || spec == 120 {
+                    putc(48);
+                }
+                i += 2;
+            } else {
+                putc(c);
+                i += 1;
+            }
+        } else {
+            putc(c);
+            i += 1;
+        }
+        c = read32(fb + i * 4);
+    }
+}
+
 fn shell_is_builtin(name: ptr) -> bool {
     if str_eq(name, "help") { return true; }
     if str_eq(name, "exit") { return true; }
     if str_eq(name, "echo") { return true; }
     if str_eq(name, "which") { return true; }
+    if str_eq(name, "seq") { return true; }
+    if str_eq(name, "printf") { return true; }
+    if str_eq(name, "source") { return true; }
     if str_eq(name, "set") { return true; }
     if str_eq(name, "unset") { return true; }
     if str_eq(name, "alias") { return true; }
@@ -956,6 +1110,8 @@ fn shell_dispatch() {
         puts("  alias <name>=<cmd>   define an alias (alias alone lists them)\n");
         puts("  unalias <name>       remove an alias\n");
         puts("  which <cmd>          show command kind: alias, shell builtin or program\n");
+        puts("  seq <last>           print a number sequence (also first/last and first/step/last)\n");
+        puts("  printf <fmt> [args]  format output: %s %d %x %c %%, escapes \\n \\t \\\\n");
         puts("  cmd > <file>         redirect output to a file (replaces it)\n");
         puts("  cmd >> <file>        redirect output to a file (appends)\n");
         puts("  cmd1 | cmd2          pipe output into grep, wc, head, tail, sort, uniq or cat\n");
@@ -987,6 +1143,7 @@ fn shell_dispatch() {
         puts("  limit <pid> <n>      limit process to n timer quanta (0 = none)\n");
         puts("  kill <pid> [sig]     send signal 1..31 (default 15 = SIGTERM)\n");
         puts("  sh <script>          run a shell script file\n");
+        puts("  source <script>      run a shell script in the current shell\n");
         puts("  fsck                 check filesystem integrity\n");
         puts("  history              show recent commands\n");
         puts("  clear                clear the terminal\n");
@@ -1636,6 +1793,63 @@ fn shell_dispatch() {
         println();
         return;
     }
+    if cmd_is("seq") {
+        if arg_count < 2 || arg_count > 4 {
+            usage("seq <last> | seq <first> <last> | seq <first> <step> <last>");
+            return;
+        }
+        let mut first: int = 1;
+        let mut step: int = 1;
+        let mut last: int = 1;
+        if arg_count == 2 {
+            if !shell_is_int(arg_ptr(1)) {
+                shell_invalid_number("seq", arg_ptr(1));
+                return;
+            }
+            last = parse_int(arg_ptr(1));
+        } else if arg_count == 3 {
+            if !shell_is_int(arg_ptr(1)) {
+                shell_invalid_number("seq", arg_ptr(1));
+                return;
+            }
+            if !shell_is_int(arg_ptr(2)) {
+                shell_invalid_number("seq", arg_ptr(2));
+                return;
+            }
+            first = parse_int(arg_ptr(1));
+            last = parse_int(arg_ptr(2));
+        } else {
+            if !shell_is_int(arg_ptr(1)) {
+                shell_invalid_number("seq", arg_ptr(1));
+                return;
+            }
+            if !shell_is_int(arg_ptr(2)) {
+                shell_invalid_number("seq", arg_ptr(2));
+                return;
+            }
+            if !shell_is_int(arg_ptr(3)) {
+                shell_invalid_number("seq", arg_ptr(3));
+                return;
+            }
+            first = parse_int(arg_ptr(1));
+            step = parse_int(arg_ptr(2));
+            last = parse_int(arg_ptr(3));
+            if step == 0 {
+                puts("seq: step must not be zero\n");
+                return;
+            }
+        }
+        shell_seq_print(first, step, last);
+        return;
+    }
+    if cmd_is("printf") {
+        if arg_count < 2 {
+            usage("printf <format> [args...]");
+            return;
+        }
+        shell_printf(arg_ptr(1), 2);
+        return;
+    }
     if cmd_is("sleep") {
         if arg_count < 2 {
             usage("sleep <ticks>");
@@ -1975,6 +2189,14 @@ fn shell_dispatch() {
         shell_source(arg_ptr(1));
         return;
     }
+    if cmd_is("source") {
+        if arg_count < 2 {
+            usage("source <script>");
+            return;
+        }
+        shell_source(arg_ptr(1));
+        return;
+    }
     if cmd_is("fsck") {
         fs_check();
         return;
@@ -2041,33 +2263,104 @@ fn shell_dispatch() {
     puts(" (type 'help')\n");
 }
 
+fn shell_name_hash(p: ptr) -> int {
+    let mut a: int = raw(p);
+    let mut h: int = 5381;
+    let mut c: int = read32(a);
+    while c != 0 {
+        h = h * 33 + c;
+        a += 4;
+        c = read32(a);
+    }
+    return h;
+}
+
+// Run a shell script in the current shell. Guards depth and cycles by name.
+// Each depth stores only its name hash and line offset. The file is reloaded
+// per line, so a nested source call cannot clobber the outer script position.
 fn shell_source(name: ptr) -> int {
-    let mut bytes: int = fs_load_path(name, raw(addr(script_buf)), FBUF_WORDS * 4);
-    if bytes < 0 {
-        puts("sh: cannot read script\n");
+    if source_depth >= MAX_SOURCE_DEPTH {
+        puts("source: too deep (cycle?)\n");
         return 0 - 1;
     }
-    let mut base: int = raw(addr(script_buf));
-    let mut words: int = bytes / 4;
+    let mut h: int = shell_name_hash(name);
     let mut i: int = 0;
-    while i < words {
-        let mut n: int = 0;
-        let mut stop: bool = false;
-        while i < words && !stop {
-            let mut c: int = read32(base + i * 4);
-            i += 1;
-            if c == 0 || c == 10 {
-                stop = true;
-            } else if n < 127 {
-                line[n] = c;
-                n += 1;
+    while i < source_depth {
+        if source_hashes[i] == h {
+            puts("source: cycle detected: ");
+            puts(name);
+            println();
+            return 0 - 1;
+        }
+        i += 1;
+    }
+    let mut ino: int = fs_resolve(name);
+    if ino == 0 {
+        puts("source: not found: ");
+        puts(name);
+        println();
+        return 0 - 1;
+    }
+    if inode_read(ino) != 1 {
+        puts("source: not a file: ");
+        puts(name);
+        println();
+        return 0 - 1;
+    }
+    if cur_inode[1] > FBUF_WORDS * 4 {
+        puts("source: script too large\n");
+        return 0 - 1;
+    }
+    let mut depth: int = source_depth;
+    source_hashes[depth] = h;
+    let mut nslot: int = raw(addr(source_names)) + depth * 256;
+    let mut src: int = raw(name);
+    let mut pi: int = 0;
+    let mut sc: int = read32(src);
+    while sc != 0 && pi < 63 {
+        write32(nslot + pi * 4, sc);
+        pi += 1;
+        src += 4;
+        sc = read32(src);
+    }
+    write32(nslot + pi * 4, 0);
+    let mut path: ptr = as_ptr(nslot);
+    source_depth = depth + 1;
+    source_offsets[depth] = 0;
+    let mut done: bool = false;
+    while !done {
+        let mut bytes: int = fs_load_path(path, raw(addr(script_buf)), FBUF_WORDS * 4);
+        if bytes < 0 {
+            puts("source: cannot read script\n");
+            done = true;
+        } else {
+            let mut words: int = bytes / 4;
+            let mut pos: int = source_offsets[depth];
+            if pos >= words {
+                done = true;
+            } else {
+                let mut sb: int = raw(addr(script_buf));
+                let mut n: int = 0;
+                let mut stop: bool = false;
+                while pos < words && !stop {
+                    let mut ch: int = read32(sb + pos * 4);
+                    pos += 1;
+                    if ch == 0 || ch == 10 {
+                        stop = true;
+                    } else if n < 127 {
+                        line[n] = ch;
+                        n += 1;
+                    }
+                }
+                source_offsets[depth] = pos;
+                line[n] = 0;
+                if n > 0 {
+                    shell_execute_line(n);
+                }
             }
         }
-        line[n] = 0;
-        if n > 0 {
-            shell_execute_line(n);
-        }
     }
+    source_depth = depth;
     return 0;
 }
 
