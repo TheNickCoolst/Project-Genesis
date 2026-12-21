@@ -13,6 +13,10 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
+# Generated source archive (tools/package.py)
+build/genesis-src.tar.gz
+build/genesis-src.tar.gz.sha256
+
 # Temporary files (build artifacts are intentionally versioned for reproducibility)
 *.tmp
 *.log

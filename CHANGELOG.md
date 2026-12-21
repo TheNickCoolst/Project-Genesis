@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-24: Deterministisches Quellarchiv)
+
+### Tool und Tests
+- Neues Tool `tools/package.py`: erzeugt `build/genesis-src.tar.gz` mit fester
+  Zeit, Rechten und sortierten Einträgen (ohne `build/`, `__pycache__`, `.pyc`) und
+  schreibt die Prüfsumme nach `<archiv>.sha256`. Zwei Läufe sind byte-identisch.
+- Neuer Test `test_package_tool_builds_reproducible_archive` in `tests/test_cli.py`
+  prüft zwei identische Läufe, Mitglieder, Zeitstempel/Rechte und SHA256-Datei.
+- Doku-Zahlen per `tools/sync_doc_counts.py` auf 218 Tests nachgezogen (CLI-Modul
+  18 → 19); `TECHNICAL_DEBT.md` TD-24 als teilweise behoben markiert (offen:
+  `make install`/Installationspaket und Container).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Volle lokale Suite: **218/218 grün in 116,7 s** (Testausführung 113,4 s);
+  `tools/sync_doc_counts.py` hat die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-22: Build-Reproduzierbarkeit prüfen)
 
 ### Build-Tool und Tests
