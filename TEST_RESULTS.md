@@ -13,11 +13,11 @@ maschinenlesbar gespeichert in `build/test_results.json`.
 | fehlgeschlagen | 0 |
 | Fehler (Exceptions) | 0 |
 | übersprungen | 0 |
-| Dauer | 104,190 s (Host-Wandzeit) |
+| Dauer | 104,179 s (Host-Wandzeit) |
 | Modus | vollständig (GUI/3D-Tests eingeschlossen) |
 | Build-Image beim Lauf | 1.310.720 Byte, SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32` |
 | Kernel | 243.448 Byte (Code 153.564, Daten 89.848), Entry `0x00010000` |
-| Zeitstempel | `2026-12-21T08:59:50.166346+00:00` |
+| Zeitstempel | `2026-12-21T09:10:38.951199+00:00` |
 
 Fast-Lauf: `python3 -m genesis test --fast --json build/test_results_fast.json`
 überspringt die beiden GUI/3D-Tests (`--fast` setzt `GENESIS_FAST_TESTS=1` vor der
@@ -64,7 +64,7 @@ Laufzeiten sind Summen der Einzeltests aus `build/test_results.json` (volle Suit
 | `tests/test_boot.py` | **33** | 3 neue Tests (~8,5 s, ~18 s, ~18 s) | Boot+Shell+Persistenz+fsck, `touch`/`cp`/`mv`/mehrfaches `cat`, Gast-Verzeichnis-Löschen, App-Suite, Bootloader-Fehler (3), Recovery-Shell, Snapshot-Resume, Host-App-Trampolin, Desktop-GUI, 3D-Demo; **neu (20.12.2026):** `test_user_isolation_fault_recovery_and_syscall_abi` (MMIO-/Kernel-RAM-/Illegal-Opcode-Faults nur für die App, Shell bleibt intakt, Syscall-ABI `-1`/`-2`/`-3`/gültiges `WRITE`/`GETPID`/`EXIT`), `test_round_robin_timer_preemption_and_process_table` (zwei User-Apps mit getrennten Globals, Timer-Präemption `ABAB…`, PCB `ps`, `sysinfo`-Zähler inkl. Faults), `test_user_yield_scheduling_and_per_pid_wait` (kooperatives `SYS_YIELD`, `wait PID`, Reap), `test_process_table_limits_seven_user_slots` (7 User-Slots, 8. `spawn` → `process table full`), `test_slot_reuse_zeroes_previous_process_memory` (PID-/Slot-Reuse nach normalem Exit: Restbytes im gesamten geprüften Slotbereich 0, `SCRATCH=0`, eigenes Global bleibt intakt) |
 | `tests/test_cli.py` | 10 | 10,998 s | Version/isa-doc, compile/run/info/Fehler, asm/link/disasm/run, debug/profile, `info`-Fälle, `compile --backend`, Linkerfehler ohne Traceback, fehlende Dateien, `profile --json`, Roh-`disasm`, `isa-doc -o`, `mkfs --help`, `test --help/--list`, Manifest-Konsistenz, `bench --help --ir-opt` |
 | `tests/test_runner.py` | 3 | 0,002 s | `summarize_records` (Zähler/Schema/Flags, unexpected success als Fehlschlag, expected failures), fehlgeschlagene Subtests am Elternrecord, `--list` |
-| **Gesamt** | **209** | Summe nicht separat erfasst (Runner 104,190 s) | |
+| **Gesamt** | **209** | Summe nicht separat erfasst (Runner 104,179 s) | |
 
 ## Langsame Tests (Host-Wandzeit, voller Lauf 20.12.2026)
 

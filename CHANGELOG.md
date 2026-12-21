@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-20: Doku-Zahlen per Skript synchronisieren)
+
+### Tools, Tests und Dokumentation
+- Neues Skript `tools/sync_doc_counts.py`: zählt Tests per Discovery (gesamt und je
+  Modul), liest Lauf-Metadaten (Dauer, Zeitstempel) aus `build/test_results.json` und
+  schreibt die Zahlen in `README.md`, `TEST_RESULTS.md`, `PROJECT_STATE.md` und
+  `FINAL_REPORT.md`. `--check` prüft nur und liefert bei Abweichung Exit-Code 1.
+- Guard-Test `test_documented_test_counts_match_discovered_suite` ruft nur noch
+  `tools/sync_doc_counts.py --check` auf; die alten Einzel-Regexe im Test sind
+  entfernt. Manuelles Nachziehen in vier Dateien entfällt.
+- Kein Emulator-/Kernel-Code geändert. Standard-Image unverändert: Kernel 243.448 B,
+  Image-SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- `TECHNICAL_DEBT.md` TD-20 aktualisiert (Testzahlen/Metadaten per Skript behoben;
+  Image-/Manifest-Metadaten und historische Prosa bleiben offen).
+- Volle lokale Suite: **209/209 grün in 104,2 s** (Testausführung 101,0 s);
+  `tools/sync_doc_counts.py` hat die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-25: Hilfe-Beispiele in `genesis --help`)
 
 ### CLI und Tests
