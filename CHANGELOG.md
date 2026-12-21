@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Boot-Fast-Path in `Machine.step`)
+
+### Interpreter (`genesis/cpu.py`, nur `step()` geändert)
+- cProfile auf den Boot-Skripten zeigt `Machine.step` als Hotspot (1,035 s tottime,
+  50,2 % bei `exit\n`; `_execute` 27,7 %, `run` 10,6 %). Der Boot läuft zu 100 %
+  (Boot+fib zu 98,1 %) im Kernel-Mode; häufigste Opcodes sind `addi`, `jal`, `beq`,
+  `xor`, `mul`, `lbu`, `lw`, `sw`.
+- Neuer Kernel-Fast-Path in `Machine.step()` für ausgerichtete PCs in RAM: nutzt den
+  bestehenden `_icode`-Cache und führt die 19 boot-dominanten Opcodes direkt aus
+  (`addi`, `jal`, `beq`, `xor`, `mul`, `lbu`, `lw`, `sw`, `movi`, `add`, `movhi`,
+  `ori`, `shli`, `bltu`, `mov`, `bge`, `sltu`, `jalr`, `bne`). User-Mode, andere
+  Opcodes, MMIO/Framebuffer, Timer, Traps, Trace und Fehlerfälle bleiben auf dem
+  bisherigen `step()`/`_execute()`-Pfad. `_execute` selbst ist unverändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 1,200 s | **0,888 s** | −26,0 % (1,35×) |
+| Boot + `run fib.gx` | 1,524 s | **1,171 s** | −23,1 % (1,30×) |
+| Scheduler 2× `fib.gx`, Median | 1,904 s | **1,508 s** | −20,8 % (1,26×) |
+| CPU-Interpretation (best) | 1,780 Mio. Instr./s | **1,914 Mio. Instr./s** | +7,5 % |
+| Debugger-Profil `fib.gx` | 0,896 Mio. Schritte/s | **0,978 Mio. Schritte/s** | +9,2 % |
+| Volle Testsuite | 205/205 in 143,9 s | **206/206 in 131,3 s** | 1 mehr Test, −12,6 s |
+
+Boot-Zyklen (1.905.910 / 2.385.768), `retired`, Exit-Code 0, Ausgabelängen (596 /
+833 Byte), Ausgabe-SHA256 (`2e556495…8a34` / `609d2b8b…8bcb`), Scheduler-Zähler
+(103 Switches, 100 Timer-IRQs, 1 Yield, 2 Programme, 28.764 Zyklen/Switch) und
+CPU-Benchmark-Schritte sind identisch. Quellen: `build/benchmarks_before_boot.json`,
+`build/benchmarks_after_boot.json`.
+
+### Tests
+- Neuer Regressionstest `test_boot_output_and_cycles_stay_deterministic` prüft
+  Zyklen, `retired`, Exit, Länge und SHA256 der Boot-Ausgaben für `exit\n` und
+  `run fib.gx\nexit\n`.
+- Volle lokale Suite: **206/206 grün in 131,3 s** (Testausführung 126,1 s).
+  Standard-Image unverändert: Kernel 243.448 B, SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- `BENCHMARKS.md` Abschnitt 13 und `TECHNICAL_DEBT.md` TD-09 aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (Debugger-/Profiler-Decode-Cache)
 
 ### Debugger und Profiler (`genesis/isa.py`, `genesis/debug.py`)

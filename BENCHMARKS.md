@@ -2,7 +2,12 @@
 
 Es gibt fünf Messstände:
 
-- **21.12.2026 (aktueller Quellstand, Debugger-/Profiler-Decode-Cache):**
+- **21.12.2026 (aktueller Quellstand, Boot-Fast-Path in `Machine.step`):**
+  Vorher/Nachher auf demselben Image (SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`), Dateien
+  `build/benchmarks_before_boot.json` und `build/benchmarks_after_boot.json`;
+  206/206 Tests grün in 131,3 s. Werte und cProfile-Analyse in Abschnitt 13.
+- **21.12.2026 (vorheriger Stand, Debugger-/Profiler-Decode-Cache):**
   Vorher/Nachher auf demselben Image (SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`), Dateien
   `build/benchmarks_before_debug.json` und `build/benchmarks_after_debug.json`;
@@ -344,3 +349,57 @@ Gemessen wird `fib.gx` (46.078 Schritte) über `tools/bench.py::bench_debug`.
 - Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
   Quellen: `build/benchmarks_before_debug.json`, `build/benchmarks_after_debug.json`.
+
+## 13. Boot-Hot-Path in `Machine.step` (Messstand 21.12.2026)
+
+### cProfile-Befund (vor der Änderung, `exit\n`, 1.905.910 Schritte)
+
+Aufruf: cProfile um `m.boot_disk(disk); m.run(40_000_000)` mit `build/genesis.img`,
+`Machine(disk=disk, deterministic=True)`, Skript `exit\n`. Profilierte Gesamtzeit
+2,063 s (Wandzeit ohne Profiler ~1,20 s); cProfile-Zeiten sind nur zur
+Anteilsbestimmung, nicht als Wandzeit zu lesen.
+
+| Funktion | tottime | Anteil |
+|---|---:|---:|
+| `Machine.step` | 1,035 s | 50,2 % |
+| `Machine._execute` | 0,572 s | 27,7 % |
+| `Machine.run` | 0,219 s | 10,6 % |
+| `_struct.unpack_from` | 0,112 s | 5,4 % |
+| `dict.get` | 0,109 s | 5,3 % |
+
+`boot + run fib.gx` zeigt dasselbe Bild: `step` 1,284 s (48,9 %), `_execute`
+0,733 s (27,9 %), `run` 0,280 s (10,7 %). Der Boot ist zu 100 % (bzw. 98,1 %)
+Kernel-Mode; häufigste Opcodes: `addi`, `jal`, `beq`, `xor`, `mul`, `lbu`, `lw`, `sw`.
+
+### Änderung: nur `Machine.step()`
+
+Ein Kernel-Fast-Path in `step()` für ausgerichtete PCs innerhalb RAM (nicht User-Mode)
+nutzt den bestehenden `_icode`-Cache und führt die boot-dominanten 19 Opcodes direkt
+aus (`addi`, `jal`, `beq`, `xor`, `mul`, `lbu`, `lw`, `sw`, `movi`, `add`, `movhi`,
+`ori`, `shli`, `bltu`, `mov`, `bge`, `sltu`, `jalr`, `bne`). User-Mode, andere Opcodes,
+MMIO/Framebuffer, Traps, Timer, Trace und alle Fehlerfälle laufen unverändert über den
+bisherigen `step()`/`_execute()`-Pfad. `_execute`, `run`, `Debugger` und `isa` wurden
+nicht geändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 1,200 s / 1,588 M Zyklen/s | **0,888 s / 2,146 M Zyklen/s** | −26,0 % (1,35×) |
+| Boot + `run fib.gx` | 1,524 s / 1,566 M Zyklen/s | **1,171 s / 2,037 M Zyklen/s** | −23,1 % (1,30×) |
+| Scheduler 2× `fib.gx`, Median | 1,904 s | **1,508 s** | −20,8 % (1,26×) |
+| CPU-Interpretation (best) | 1,780 Mio. Instr./s | **1,914 Mio. Instr./s** | +7,5 % |
+| Debugger-Profil `fib.gx` | 0,896 Mio. Schritte/s | **0,978 Mio. Schritte/s** | +9,2 % |
+| Volle Testsuite | 205/205 in 143,9 s | **206/206 in 131,3 s** | 1 mehr Test, −12,6 s |
+
+- Determinismus unverändert: Boot-Zyklen 1.905.910 / `retired` identisch; Boot+fib
+  Zyklen 2.385.768; Ausgabelängen 596 / 833 Byte und SHA256
+  `2e556495…8a34` bzw. `609d2b8b…8bcb` identisch. Scheduler: 2 Programme, 103
+  Context-Switches, 100 Timer-IRQs, 1 Yield, 28.764 Zyklen/Switch. CPU-Benchmark:
+  400.004 Schritte, 1 Zyklus/Instruktion.
+- Regressionstest `test_boot_output_and_cycles_stay_deterministic` prüft Zyklen,
+  `retired`, Exit, Ausgabelänge und SHA256 für beide Boot-Skripte.
+- Volle Suite: 206/206 grün in 131,3 s (Testausführung 126,1 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+  Quellen: `build/benchmarks_before_boot.json`, `build/benchmarks_after_boot.json`.
