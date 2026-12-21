@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Timeout, Hilfe, Regressionen)
+
+### Test-Runner, CLI und Doku
+- `test --timeout SEKUNDEN`: neuer Schalter in `genesis test` und im Test-Runner;
+  jeder Test bekommt ein Zeitlimit. Bei Überschreitung beendet `SIGALRM` den Test
+  und der Runner verbucht ihn als Fehler mit `test timed out after ...s`; negative
+  Werte werden mit Exit-Code 2 abgelehnt. Der Alarm wird nach jedem Test gelöscht.
+- Hilfe-Beispiele (`examples:`) jetzt auch für `run`, `asm`, `link`, `disasm`,
+  `info`, `debug`, `profile` und `isa-doc`; die Haupt-Hilfe nennt zusätzlich
+  `doctor`, `trace` und `new`.
+- Neuer Test `test_per_test_timeout_marks_error_and_clears_alarm` in
+  `tests/test_runner.py`; bestehende CLI-Tests prüfen die neuen Hilfe-Beispiele
+  und `--timeout`.
+- `REGRESSION_TESTS.md` listet wichtige behobene Fehler mit ihrem Regressionstest.
+- `SPRINT_100.md`: Ideen 257 (Timeout), 420 (Hilfe), 251 (Regressionsliste),
+  440 (Doku-Test im CI, durch volle Cloud-Suite abgedeckt) und 244 (Parser-Fuzz,
+  durch vorhandene Fuzz-Tests abgedeckt) erledigt; Fortschritt 12/100.
+- Kein Emulator-/Kernel-Code geändert; Standard-Image unverändert.
+
 ## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Clean, Trace, New App, Timing)
 
 ### CLI und Tests

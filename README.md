@@ -29,7 +29,7 @@ python3 -m genesis boot build/genesis.img
 python3 -m genesis boot build/genesis.img \
   --input "run desktop.gx\nexit\n" --frame build/desktop.png
 
-# 4. Automatisierte Tests (244 Tests; --fast überspringt die langen GUI-Frames)
+# 4. Automatisierte Tests (245 Tests; --fast überspringt die langen GUI-Frames)
 python3 -m genesis test --json build/test_results.json
 
 # 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
@@ -70,6 +70,7 @@ python3 -m genesis clean --dry-run         # show cache/temp cleanup targets
 python3 -m genesis new app demo --output /tmp/demo.gen  # app template
 python3 -m genesis trace build/apps/hello.gx  # instruction execution trace
 python3 -m genesis test --list --filter desktop  # filter tests by name
+python3 -m genesis test --timeout 60 --pattern test_cli.py  # per-test timeout
 python3 -m genesis isa-doc -o build/isa_reference.md
 python3 tools/mkfs.py --help
 ```
@@ -117,7 +118,7 @@ os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen au
 apps/               8 native Anwendungen in Genesis
 spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
 tools/              build.py, mkfs.py, package.py, coverage.py, test_runner.py, bench.py, sync_doc_counts.py
-tests/              244 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+tests/              245 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
 build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
 ```
 
@@ -133,5 +134,6 @@ Pflichtdokumente: [MISSION](MISSION.md), [PROJECT_STATE](PROJECT_STATE.md), [ARC
 [BENCHMARKS](BENCHMARKS.md), [TEST_RESULTS](TEST_RESULTS.md), [DECISIONS](DECISIONS.md), [ERRORS](ERRORS.md),
 [FAILED_APPROACHES](FAILED_APPROACHES.md), [TECHNICAL_DEBT](TECHNICAL_DEBT.md), [LIMITATIONS](LIMITATIONS.md),
 [CHANGELOG](CHANGELOG.md), [ROADMAP](ROADMAP.md), [NEXT_STEPS](NEXT_STEPS.md), [FINAL_REPORT](FINAL_REPORT.md),
-[USER_GUIDE](USER_GUIDE.md), [DEVELOPER_GUIDE](DEVELOPER_GUIDE.md).
+[USER_GUIDE](USER_GUIDE.md), [DEVELOPER_GUIDE](DEVELOPER_GUIDE.md),
+[REGRESSION_TESTS](REGRESSION_TESTS.md), [SPRINT_100](SPRINT_100.md).
 Maschinenlesbarer Zustand: [project_state.json](project_state.json).

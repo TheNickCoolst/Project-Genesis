@@ -465,6 +465,8 @@ def cmd_test(args) -> int:
         argv += ["--no-build"]
     if args.failfast:
         argv += ["--failfast"]
+    if args.timeout is not None:
+        argv += ["--timeout", str(args.timeout)]
     return runner_main(argv)
 
 
@@ -687,6 +689,9 @@ def build_parser() -> argparse.ArgumentParser:
             "  genesis boot build/genesis.img --input 'run fib.gx\\nexit\\n'\n"
             "  genesis compile apps/fib.gen --opt 3 --backend ir\n"
             "  genesis fsck build/genesis.img\n"
+            "  genesis doctor --json\n"
+            "  genesis trace build/apps/hello.gx\n"
+            "  genesis new app demo --output apps/demo.gen\n"
             "  genesis test --json build/test_results.json\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -711,7 +716,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quiet", action="store_true")
     sp.set_defaults(func=cmd_boot)
 
-    sp = sub.add_parser("run", help="run a GEX1 executable on the virtual CPU")
+    sp = _add_subparser(sub, "run", "run a GEX1 executable on the virtual CPU",
+                        "genesis run build/apps/hello.gx")
     sp.add_argument("file")
     sp.add_argument("--input")
     sp.add_argument("--script")
@@ -738,20 +744,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--timing", action="store_true", help="print elapsed compile time")
     sp.set_defaults(func=cmd_compile)
 
-    sp = sub.add_parser("asm", help="assemble a .asm file to a GENO1 object")
+    sp = _add_subparser(sub, "asm", "assemble a .asm file to a GENO1 object",
+                        "genesis asm prog.asm -o prog.geno")
     sp.add_argument("source")
     sp.add_argument("-o", "--output", required=True)
     sp.add_argument("--entry", default="_start")
     sp.set_defaults(func=cmd_asm)
 
-    sp = sub.add_parser("link", help="link GENO1 objects to a GEX1 executable")
+    sp = _add_subparser(sub, "link", "link GENO1 objects to a GEX1 executable",
+                        "genesis link prog.geno -o prog.gex")
     sp.add_argument("objects", nargs="+")
     sp.add_argument("-o", "--output", required=True)
     sp.add_argument("--entry", default="_start")
     sp.add_argument("--load", type=lambda x: int(x, 0), default=DEFAULT_LOAD_ADDR)
     sp.set_defaults(func=cmd_link)
 
-    sp = sub.add_parser("disasm", help="disassemble GEX1, GENO1 or raw code")
+    sp = _add_subparser(sub, "disasm", "disassemble GEX1, GENO1 or raw code",
+                        "genesis disasm build/apps/hello.gx --count 8")
     sp.add_argument("file")
     sp.add_argument("-o", "--output")
     sp.add_argument("--load", type=lambda x: int(x, 0), default=DEFAULT_LOAD_ADDR)
@@ -761,17 +770,20 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--count", type=int, help="maximum number of instructions")
     sp.set_defaults(func=cmd_disasm)
 
-    sp = sub.add_parser("info", help="show executable or object metadata")
+    sp = _add_subparser(sub, "info", "show executable or object metadata",
+                        "genesis info build/apps/hello.gx --json")
     sp.add_argument("file")
     sp.add_argument("--json", action="store_true",
                    help="print executable/object metadata as JSON")
     sp.set_defaults(func=cmd_info)
 
-    sp = sub.add_parser("debug", help="interactive instruction-level debugger")
+    sp = _add_subparser(sub, "debug", "interactive instruction-level debugger",
+                        "genesis debug build/apps/hello.gx")
     sp.add_argument("file")
     sp.set_defaults(func=cmd_debug)
 
-    sp = sub.add_parser("profile", help="profile opcode execution of a GEX1 program")
+    sp = _add_subparser(sub, "profile", "profile opcode execution of a GEX1 program",
+                        "genesis profile build/apps/hello.gx --json build/profile.json")
     sp.add_argument("file")
     sp.add_argument("--max-steps", type=int, default=5_000_000)
     sp.add_argument("--top", type=int, default=12)
@@ -787,7 +799,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quiet", action="store_true")
     sp.set_defaults(func=cmd_trace)
 
-    sp = sub.add_parser("isa-doc", help="generate ISA reference from spec/isa.json")
+    sp = _add_subparser(sub, "isa-doc", "generate ISA reference from spec/isa.json",
+                        "genesis isa-doc -o build/isa_reference.md")
     sp.add_argument("-o", "--output")
     sp.set_defaults(func=cmd_isa_doc)
 
@@ -811,6 +824,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-build", action="store_true", help="do not rebuild a stale disk image")
     sp.add_argument("--failfast", action="store_true", help="stop after the first test failure")
     sp.add_argument("--filter", help="only run tests whose full name contains this text")
+    sp.add_argument("--timeout", type=float, default=None,
+                    help="timeout in seconds per test (0 = no timeout)")
     sp.set_defaults(func=cmd_test)
 
     sp = _add_subparser(sub, "clean", "remove Python caches and generated temporary files",

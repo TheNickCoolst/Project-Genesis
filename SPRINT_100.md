@@ -15,16 +15,16 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 | 7 | 414 Watch-Mode | CLI | offen |
 | 8 | 415 Farbige Ausgabe | CLI | offen |
 | 9 | 416 JSON-Ausgabe für weitere Befehle | CLI | offen |
-| 10 | 420 Hilfeseite erweitern | CLI | offen |
-| 11 | 244 Fuzz für den Parser | Tests | offen |
+| 10 | 420 Hilfeseite erweitern | CLI | umgesetzt 21.12.2026 |
+| 11 | 244 Fuzz für den Parser | Tests | erledigt (Bestand, 21.12.2026 geprüft) |
 | 12 | 245 Fuzz für Optimierungen | Tests | offen |
 | 13 | 247 Fuzz für Syscall-Nummern | Tests | offen |
 | 14 | 248 Fuzz für Dateisystem-Bilder | Tests | offen |
-| 15 | 251 Regressionstest-Liste | Tests | offen |
+| 15 | 251 Regressionstest-Liste | Tests | umgesetzt 21.12.2026 |
 | 16 | 252 Benchmark als Test | Tests | offen |
-| 17 | 257 Timeout pro Test | Tests | offen |
+| 17 | 257 Timeout pro Test | Tests | umgesetzt 21.12.2026 |
 | 18 | 260 Fault-Injection für Diskfehler | Tests | offen |
-| 19 | 440 Doku-Test im CI | Tests | offen |
+| 19 | 440 Doku-Test im CI | Tests | erledigt (Cloud-CI, 21.12.2026) |
 | 20 | 459 Bench-Suite erweitern | Tests | offen |
 | 21 | 7 `date` | Shell/Text | offen |
 | 22 | 18 Wildcards `*` und `?` | Shell/Text | offen |
@@ -109,8 +109,8 @@ mit der vollständigen Suite. Erste drei Ideen sind umgesetzt, der Rest ist offe
 
 ## Fortschritt
 
-- 7/100 umgesetzt (Ideen 403, 407, 408, 406, 410, 412, 232).
+- 12/100 erledigt (Ideen 403, 407, 408, 406, 410, 412, 232, 420, 244, 251, 257, 440).
 - Sprint-Start: Cloud-CI führt die vollständige Testsuite bei jedem PR/Push aus
   (PR #47).
-- Nächste Schritte: Testwerkzeuge (257 Timeout pro Test, 244 Parser-Fuzz) und
-  die restlichen CLI-Ideen (414 Watch-Mode, 415 Farbausgabe, 416 JSON, 420 Hilfe).
+- Nächste Schritte: Observable-CLI (415 Farbausgabe, 416 JSON), Parser-Fuzz für
+  Optimierungen (245), FS-Bild-Fuzz (248) und Toolchain (221, 225, 233).
