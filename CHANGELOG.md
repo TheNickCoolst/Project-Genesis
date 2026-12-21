@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Debugger-/Profiler-Decode-Cache)
+
+### Debugger und Profiler (`genesis/isa.py`, `genesis/debug.py`)
+- `isa.decode()` ist mit `lru_cache(maxsize=16384)` gecacht; neuer gecachter
+  Helfer `isa.decode_profile_info(word)` liefert `(mnemonic, category)` für den
+  Profiler-Hot-Path.
+- `profile_executable()` nutzt `decode_profile_info()` statt Decode und
+  `instructions()` pro Schritt; Zählung, Kategorien, Exit und Ausgabe bleiben
+  identisch (gegen ungecachte manuelle Zählung getestet).
+- `Debugger.step()` nutzt einen Disassemble-Cache je `(word, pc)` (maximal 4096
+  Einträge). Da der Schlüssel das Rohwort enthält, werden selbstmodifizierter Code
+  und Code an anderer Adresse automatisch neu dekodiert. Tracing, Breakpoints,
+  Watchpoints und History-Texte bleiben unverändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Debugger-Profil `fib.gx` (46.078 Schritte) | 0,574 Mio. Schritte/s / 0,0803 s | **0,917 Mio. Schritte/s / 0,0502 s** | +59,8 % (1,60×) / −37,5 % |
+| CPU-Interpretation (best) | 1,850 Mio. Instr./s | 1,872 Mio. Instr./s | Host-Rauschen, Kern unverändert |
+| Volle Testsuite | 203/203 in 144,2 s | **205/205 in 143,9 s** | 2 mehr Tests |
+
+Schritte, Exit-Code 25, Top-Opcodes, deterministische Zyklen, Scheduler-Zähler und
+Boot-Ausgaben sind identisch. Quellen: `build/benchmarks_before_debug.json` und
+`build/benchmarks_after_debug.json`.
+
+### Tests
+- `test_debugger_step_matches_machine_step_with_tracing`: Einzelschritt-Zustände
+  (PC, Regs, RAM, Output, Zyklen, CSRs, `trace_log` und History-Text) identisch zu
+  direktem `Machine.step()`.
+- `test_debugger_breakpoint_and_resume_match_machine_state`: Breakpoint, Einzelschritt
+  am Breakpoint, Resume zum nächsten Hit und Ende nach Entfernen des Breakpoints
+  liefern identische Zustände wie direktes Steppen.
+- `test_profile_opcode_histogram` erweitert: Profil stimmt mit ungecachter manueller
+  `isa.decode()`-Zählung überein.
+- Volle lokale Suite: **205/205 grün in 143,9 s** (Testausführung 140,6 s).
+  Standard-Image unverändert: Kernel 243.448 B, SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- `BENCHMARKS.md` Abschnitt 12 und `TECHNICAL_DEBT.md` TD-09 aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (CPU-Interpreter Hot-Path, TD-09)
 
 ### Interpreter (`genesis/cpu.py`)
