@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Shell: `sort` und `uniq`)
+
+### Shell (`os/shell.gen`)
+- **`sort [file]`:** sortiert Zeilen lexikografisch (Byte-Vergleich) und gibt jede
+  Zeile mit `\n` aus. Liest eine Datei, `-` oder Pipeline-Eingabe ohne Dateiname.
+- **`uniq [file]`:** entfernt direkt aufeinanderfolgende doppelte Zeilen. Liest
+  ebenfalls Datei oder Pipe.
+- **Grenzen und Fehler:** leere Eingabe liefert keine Ausgabe; über 64 Zeilen kommt
+  `sort: too many lines (max 64)` bzw. `uniq: too many lines (max 64)`; fehlende
+  Datei `sort: cannot read file` / `uniq: cannot read file`; ohne Datei und ohne
+  Pipe `usage: sort [file]` / `usage: uniq [file]`.
+- `which` kennt `sort` und `uniq`; Help-Texte und Pipe-Hinweis ergänzt.
+
+### Tests
+- Neuer Boot-Test `test_shell_sort_and_uniq`: `sort` und `uniq` auf Datei und Pipe,
+  Kette `cat | sort | uniq | wc`, `sort | uniq | wc`, Umleitung, leere Eingabe,
+  fehlende Datei, fehlende Argumente, 66-Zeilen-Limit und `fsck`.
+- Volle lokale Suite nach dieser Änderung: 182/182 grün in 247,2 s.
+- Kernel 210.640 B (Code 129.660, Daten 80.944); Image-SHA256
+  `7cdea5de1282ee69368ffe08a35fe2210b236031d180dc02c8c94cd5a3d03e9c`.
+
 ## Unveröffentlicht — 21.12.2026 (Shell: Pipes `|`)
 
 ### Shell (`os/shell.gen`)
