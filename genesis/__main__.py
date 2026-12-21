@@ -542,7 +542,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("image")
     sp.set_defaults(func=cmd_fsck)
 
-    sp = sub.add_parser("mkfs", help="GFS1 filesystem tool (use: genesis mkfs --help)")
+    sp = sub.add_parser("mkfs", help="GFS1 filesystem tool (use: genesis mkfs --help)",
+                        add_help=False)
     sp.add_argument("mkfs_args", nargs=argparse.REMAINDER)
     sp.set_defaults(func=cmd_mkfs)
 
@@ -559,6 +560,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    if raw_argv and raw_argv[0] == "mkfs":
+        sys.path.insert(0, str(ROOT))
+        from tools.mkfs import main as mkfs_main
+        return int(mkfs_main(raw_argv[1:], prog="genesis mkfs") or 0)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:

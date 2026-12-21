@@ -218,8 +218,10 @@ class TestCLI(unittest.TestCase):
             self.assertTrue(doc.read_text(encoding="utf-8").startswith("# GENESIS-ISA"))
             r = cli("mkfs", "--help")
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("usage:", r.stdout)
-            self.assertIn("mkfs", r.stdout)
+            self.assertIn("usage: genesis mkfs", r.stdout)
+            for subcommand in ("new", "add", "add-text", "makedisk"):
+                self.assertIn(subcommand, r.stdout)
+            self.assertNotIn("mkfs_args", r.stdout)
             r = cli("test", "--help")
             self.assertEqual(r.returncode, 0, r.stderr)
             for flag in ("--no-build", "--list", "--failfast"):
