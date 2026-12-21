@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Pfade: `.`/`..` und Schreiben in Unterverzeichnisse)
+
+### Dateisystem (`os/fs.gen`)
+- **Pfadauflösung `#22`:** `fs_resolve` versteht `.` und `..` (am Wurzelverzeichnis
+  bleibt `..` stehen), mehrere Schrägstriche und verschachtelte Pfade. Ein Dateiname
+  als Zwischenverzeichnis (`file/x`) schlägt fehl.
+- **Schreiben in Unterverzeichnisse `#21`:** `fs_create_file`, `fs_create_text`,
+  `fs_mkdir`, `fs_write_text` und `fs_delete` lösen das Elternverzeichnis mit
+  `fs_split_parent` auf und arbeiten dann in diesem Verzeichnis. Namenslänge bis
+  23 Zeichen; `.`/`..` und leere Namen sind als neuer Name ungültig.
+- Fehlercodes über `fs_path_err`: 1 = Verzeichnis fehlt/ist keine Directory,
+  2 = ungültiger Name.
+
+### Shell (`os/shell.gen`)
+- `write`, `touch`, `mkdir`, `rm`, `cp`, `mv`, `cat`, `ls`, `stat`, `wc`, `head`,
+  `tail`, `grep`, `sort`, `uniq`, `edit` und `sh` nutzen die neue Pfadauflösung.
+- Klarere Meldungen: `<cmd>: directory not found`, `rm: invalid path`,
+  `mkdir: invalid directory name`, `write/touch: invalid file name`,
+  `cp/mv: destination directory not found` / `destination name invalid`.
+- Help-Texte für Pfade ergänzt.
+
+### Tests
+- Neuer Boot-Test `test_shell_nested_paths_and_dotdot`: verschachtelte Pfade,
+  `.`, `..`, `../` an der Wurzel, absolute Pfade, Schreiben/Löschen in
+  Unterverzeichnissen, `cp`/`mv` mit Pfaden, fehlendes Verzeichnis, Datei als
+  Verzeichnis, ungültige Namen (`..`, `.`), nicht leeres Verzeichnis, `fsck`.
+- Volle lokale Suite nach dieser Änderung: 183/183 grün in 260,3 s.
+- Kernel 216.592 B (Code 134.032, Daten 82.528); Image-SHA256
+  `d769d88734c07121bfd8b646fcaffd9a2bf2cb47fa91af0b4b864613a7f29d0e`.
+
 ## Unveröffentlicht — 21.12.2026 (Shell: `sort` und `uniq`)
 
 ### Shell (`os/shell.gen`)
