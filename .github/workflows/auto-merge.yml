@@ -35,12 +35,14 @@ jobs:
           fi
           state="$(gh pr view --repo "$REPO" "$number" --json mergeStateStatus --jq .mergeStateStatus)"
           if [ "$state" = "BEHIND" ]; then
-            gh pr update-branch --repo "$REPO" "$number"
-            head_sha="$(gh pr view --repo "$REPO" "$number" --json headRefOid --jq .headRefOid)"
+            if ! gh pr update-branch --repo "$REPO" "$number"; then
+              echo "Could not update PR #$number with GITHUB_TOKEN (a PR that changes workflow files needs a user token); leaving it as is."
+              exit 0
+            fi
             pending=""
-            for _ in $(seq 1 12); do
-              pending="$(gh api "repos/$REPO/actions/runs?head_sha=$head_sha&per_page=20" \
-                --jq '.workflow_runs[] | select(.status == "action_required") | .id')"
+            for _ in $(seq 1 24); do
+              pending="$(gh api "repos/$REPO/actions/runs?event=pull_request&per_page=50" \
+                --jq --arg branch "$HEAD_BRANCH" '.workflow_runs[] | select(.head_branch == $branch and .status == "action_required") | .id')"
               if [ -n "$pending" ]; then
                 break
               fi
