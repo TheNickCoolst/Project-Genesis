@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Objdump, Symtab, JSON, Fuzz)
+
+### Toolchain, CLI und Tests
+- Neuer Befehl `genesis objdump <file> [--start ADDR] [--count N]`: zeigt Kopf
+  und Disassembly einer GEX1-Executable oder eines GENO1-Objekts.
+- Neuer Befehl `genesis symtab <file> [--json]`: exportiert die Symboltabelle
+  eines GENO1-Objekts als Tabelle oder JSON; andere Formate liefern Exit-Code 1.
+- `genesis compile --json`: gibt das Compiler-Ergebnis als JSON aus (Backend, Opt,
+  Code-/Datengröße, Entry, Folding, entfernte Branches); mit `--timing` zusätzlich
+  `time_seconds`.
+- Neuer Fuzz-Test `test_fsck_fuzz_never_crashes` in `tests/test_fs.py` (60 mutierte
+  GFS-Bilder plus kurze Zufallsblobs, nur definierte Fehler erlaubt).
+- Neuer Fuzz-Test `test_ir_o3_generated_optimizer_fuzz` in `tests/test_lang.py`
+  (40 generierte Programme durch den O3-Optimierer).
+- Neuer CLI-Test `test_objdump_and_symtab_export`; Hilfe-Beispiele und
+  `--json`-Test für `compile` erweitert.
+- `SPRINT_100.md`: Ideen 225, 226, 245, 248 und 416 erledigt; Fortschritt 17/100.
+- Kein Emulator-/Kernel-Code geändert; Standard-Image unverändert.
+
 ## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Timeout, Hilfe, Regressionen)
 
 ### Test-Runner, CLI und Doku

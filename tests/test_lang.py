@@ -1263,6 +1263,14 @@ class TestIRBackend(unittest.TestCase):
                 self.assertIsNone(res2.ir_opt_stats)
                 self.assertIsNotNone(res3.ir_opt_stats)
 
+    def test_ir_o3_generated_optimizer_fuzz(self):
+        for seed in range(100, 140):
+            source = _ir_generated_program(seed)
+            with self.subTest(seed=seed):
+                res = Compiler(opt_level=3).compile_source(source, f"fuzz{seed}.gen")
+                self.assertEqual(res.backend, "ir")
+                self.assertIsNotNone(res.ir_opt_stats)
+
     def test_ir_o3_differential_apps_fib_and_sort(self):
         apps = Path(__file__).resolve().parent.parent / "apps"
 

@@ -1,6 +1,7 @@
 """GFS1 filesystem tooling, integrity and disk image tests."""
 from __future__ import annotations
 
+import random
 import struct
 import unittest
 
@@ -174,6 +175,24 @@ class TestGFSCorruptionAndTools(unittest.TestCase):
         img.add_text("hello.txt", "abc")
         img.add_file("bin", b"\x01\x02\x03" * 300)
         return img
+
+    def test_fsck_fuzz_never_crashes(self):
+        img = self.make_image()
+        rng = random.Random(0xF5C0)
+        for _ in range(60):
+            data = bytearray(img.data)
+            for _ in range(rng.randint(1, 4)):
+                data[rng.randrange(len(data))] = rng.randrange(256)
+            try:
+                GFSImage(bytes(data), validate=False).fsck(quiet=True)
+            except (ValueError, FsError, struct.error):
+                pass
+        for size in (0, 3, 40, 100, 512):
+            blob = bytes(rng.randrange(256) for _ in range(size))
+            try:
+                GFSImage(blob, validate=False).fsck(quiet=True)
+            except (ValueError, FsError, struct.error):
+                pass
 
     def test_superblock_checksum_detected(self):
         img = self.make_image()
