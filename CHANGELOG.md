@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Cloud-CI: vollständige Tests)
+
+### CI und Automatik
+- `.github/workflows/ci.yml` führt jetzt bei jedem PR und Push auf `main` die
+  vollständige Testsuite aus (`python3 -m genesis test --json build/test_results.json`)
+  statt nur den Fast-Lauf. Zusätzlich: Syntaxprüfung mit `compileall`,
+  Reproduzierbarkeitsprüfung des Builds, Manifest-Test und Upload der Testergebnisse
+  als Artefakt (14 Tage, auch bei Fehlschlag).
+- Neuer täglicher Zeitplan (`17 3 * * *`) und `concurrency`-Gruppe: neue Commits auf
+  einem PR brechen den alten Lauf ab; Pushes auf `main` werden nicht abgebrochen.
+- `AUTOMATION.md` beschreibt den neuen Ablauf und die Grenzen.
+- Kein Produktcode geändert; Standard-Image unverändert.
+
 ## Unveröffentlicht — 21.12.2026 (Coverage-Messung und Debugger-Tests)
 
 ### Tests und Coverage
