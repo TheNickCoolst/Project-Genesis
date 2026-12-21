@@ -307,6 +307,37 @@ class TestCLI(unittest.TestCase):
             self.assertIn(missing, lines[0])
             self.assertIn("genesis --help", lines[0])
 
+    def test_package_tool_builds_reproducible_archive(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as tmp:
+            first = Path(tmp) / "first.tar.gz"
+            second = Path(tmp) / "second.tar.gz"
+            summaries = []
+            for out in (first, second):
+                r = subprocess.run(
+                    [sys.executable, "tools/package.py", "--output", str(out)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=60)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("archive: ", r.stdout)
+                self.assertIn("sha256: ", r.stdout)
+                summaries.append(r.stdout)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            digest = hashlib.sha256(first.read_bytes()).hexdigest()
+            self.assertIn(f"sha256: {digest}", summaries[0])
+            self.assertEqual(summaries[0].replace(str(first), "OUT"),
+                             summaries[1].replace(str(second), "OUT"))
+            sidecar = Path(str(first) + ".sha256").read_text(encoding="utf-8")
+            self.assertEqual(sidecar, f"{digest}  {first.name}\n")
+            with tarfile.open(first) as tar:
+                members = tar.getmembers()
+            names = [m.name for m in members]
+            self.assertEqual(names, sorted(names))
+            for required in ("README.md", "genesis/__main__.py", "tools/build.py", "os/kernel.gen"):
+                self.assertIn(required, names)
+            self.assertFalse([n for n in names if n.startswith("build/") or "__pycache__" in n])
+            self.assertTrue(all(m.mtime == 0 and m.uid == 0 and m.gid == 0 and m.mode == 0o644
+                                for m in members))
+
     def test_build_check_reproducible_option(self):
         r = subprocess.run(
             [sys.executable, "tools/build.py", "--opt", "1", "--check-reproducible"],
