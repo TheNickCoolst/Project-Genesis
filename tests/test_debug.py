@@ -191,5 +191,105 @@ class TestDebugger(unittest.TestCase):
         self.assertEqual(m_dbg.exit_code, 15)
 
 
+    def test_debugger_inspection_at_ram_edges_and_breakpoint_markers(self):
+        d = Debugger(self.m)
+        self.assertEqual(d.current_word(), self.m.read_u32(self.m.pc))
+        lines = d.disassemble(self.m.pc, 2)
+        self.assertTrue(lines[0].startswith("=>"))
+        d.add_breakpoint(self.m.pc)
+        self.assertIn("*", d.disassemble(self.m.pc, 1)[0])
+        d.remove_breakpoint(self.m.pc)
+        self.assertNotIn("*", d.disassemble(self.m.pc, 1)[0])
+        # At the last RAM word only one line fits; past the end nothing is shown.
+        self.assertEqual(len(d.disassemble(self.m.ram_size - 4, 4)), 1)
+        self.m.pc = self.m.ram_size
+        self.assertIsNone(d.current_word())
+        self.assertEqual(d.disassemble(count=3), [])
+        self.m.pc = self.exe.load_addr
+        # Memory and stack stop at the first unmapped word.
+        mem = d.memory(self.m.ram_size - 4, 3).splitlines()
+        self.assertEqual(len(mem), 2)
+        self.assertIn("<unmapped:", mem[1])
+        self.m.regs[13] = self.m.ram_size - 4
+        self.assertIn("<unmapped:", d.stack(3))
+        regs = d.registers()
+        self.assertIn("mode=", regs)
+        self.assertIn("sp=", regs)
+
+    def test_backtrace_frame_chain_cycle_and_invalid_fp(self):
+        d = Debugger(self.m)
+        self.assertEqual(d.backtrace(), ["<no frame chain>"])
+        fp = 0x3F0000
+        self.m.write_u32(fp, 0)
+        self.m.write_u32(fp + 4, 0x1234)
+        self.m.regs[12] = fp
+        self.assertEqual(d.backtrace(), [f"fp={fp:08x} return=00001234"])
+        # A self-referencing frame pointer must not loop forever.
+        self.m.write_u32(fp, fp)
+        self.assertEqual(d.backtrace(), [f"fp={fp:08x} return=00001234"])
+        # Frame pointers outside RAM are ignored.
+        for bad in (-4, self.m.ram_size - 4, self.m.ram_size + 4):
+            self.m.regs[12] = bad
+            self.assertEqual(d.backtrace(), ["<no frame chain>"], bad)
+
+    def test_run_stop_reasons_limit_fault_halted_and_watchpoint_trap(self):
+        d = Debugger(self.m)
+        stop = d.run(2)
+        self.assertEqual(stop.reason, "limit")
+        self.assertIn("step limit 2", stop.detail)
+        self.m.run(1000)
+        stop = d.run(10)
+        self.assertEqual(stop.reason, "halted")
+        self.assertIn("exit", stop.detail)
+
+        # Watchpoint on unmapped memory: trap while polling reports new=None.
+        m2 = Machine()
+        m2.load_executable(self.exe.to_bytes())
+        d2 = Debugger(m2)
+        d2.add_watchpoint(m2.ram_size + 4)
+        stop = d2.run(10)
+        self.assertEqual(stop.reason, "watchpoint")
+        change = stop.watch["changed"][0]
+        self.assertEqual(change["address"], f"0x{m2.ram_size + 4:08x}")
+        self.assertIsNone(change["new"])
+
+        # Illegal opcode stops the debugger with reason "fault".
+        m3 = Machine()
+        m3.pc = 0x10000
+        m3.write_u32(0x10000, 0xFFFFFFFF)
+        stop = Debugger(m3).run(10)
+        self.assertEqual(stop.reason, "fault")
+        self.assertIn("fault", stop.detail)
+
+    def test_profile_executable_factory_illegal_opcode_and_misaligned_pc(self):
+        data = self.exe.to_bytes()
+        base = profile_executable(data, max_steps=10_000)
+        via_factory = profile_executable(data, max_steps=10_000, machine_factory=Machine)
+        self.assertEqual(via_factory["steps"], base["steps"])
+        self.assertEqual(via_factory["opcodes"], base["opcodes"])
+        self.assertEqual(via_factory["categories"], base["categories"])
+
+        def illegal_factory():
+            m = Machine()
+            m.pc = 0x10000
+            m.write_u32(0x10000, 0xFFFFFFFF)
+            return m
+
+        illegal = profile_executable(b"", max_steps=5, machine_factory=illegal_factory)
+        self.assertEqual(illegal["steps"], 1)
+        self.assertEqual(illegal["categories"], {"illegal": 1})
+        self.assertEqual(illegal["opcodes"], {"illegal": 1})
+        self.assertEqual(illegal["stop"], "fault")
+
+        def misaligned_factory():
+            m = Machine()
+            m.pc = 0x10002
+            return m
+
+        misaligned = profile_executable(b"", max_steps=5, machine_factory=misaligned_factory)
+        self.assertEqual(misaligned["steps"], 0)
+        self.assertEqual(misaligned["stop"], "fault")
+
+
 if __name__ == "__main__":
     unittest.main()

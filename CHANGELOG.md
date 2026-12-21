@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Coverage-Messung und Debugger-Tests)
+
+### Tests und Coverage
+- Coverage mit `tools/coverage.py` auf den schnellen Host-Modulen gemessen
+  (`test_debug`, `test_toolchain`, `test_isa`, `test_lang`): `genesis/debug.py` lag
+  mit 64,5 % (129/200 Zeilen) unter den Host-Modulen außerhalb des Emulator-Kerns
+  am niedrigsten.
+- Vier neue Verhaltenstests in `tests/test_debug.py`:
+  `test_debugger_inspection_at_ram_edges_and_breakpoint_markers`,
+  `test_backtrace_frame_chain_cycle_and_invalid_fp`,
+  `test_run_stop_reasons_limit_fault_halted_and_watchpoint_trap`,
+  `test_profile_executable_factory_illegal_opcode_and_misaligned_pc`.
+  Sie decken RAM-Grenzen/`unmapped`-Ausgaben, Breakpoint-Marker, Backtrace-Kette
+  mit Zyklus- und fp-Prüfung, Stop-Gründe (`limit`, `halted`, `fault`,
+  Watchpoint-Trap) und den Profiler mit `machine_factory`, illegalem Opcode und
+  fehlausgerichtetem PC ab.
+- Danach deckt `test_debug.py` allein `genesis/debug.py` zu 77,5 % (155/200 Zeilen)
+  ab, vorher 64,5 % (129/200).
+- Doku-Zahlen per `tools/sync_doc_counts.py` auf 223 Tests nachgezogen (Debugger-
+  Modul 6 → 10). Emulator-/Kernel-Code unverändert; Standard-Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Volle lokale Suite: **223/223 grün in 118,7 s**; `tools/sync_doc_counts.py` hat
+  die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-14: Coverage-Werkzeug)
 
 ### Tool und Tests
