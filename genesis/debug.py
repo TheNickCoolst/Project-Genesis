@@ -201,6 +201,7 @@ def profile_executable(data: bytes, max_steps: int = 5_000_000,
         m.load_executable(data)
     counts: Counter[str] = Counter()
     directions: Counter[str] = Counter()
+    pc_counts: Counter[int] = Counter()
     executed = 0
     while executed < max_steps and not m.halted:
         pc = m.pc & 0xFFFFFFFF
@@ -209,6 +210,7 @@ def profile_executable(data: bytes, max_steps: int = 5_000_000,
             break
         word = m.read_u32(pc)
         name, cat = isa.decode_profile_info(word)
+        pc_counts[pc] += 1
         counts[name] += 1
         directions[cat] += 1
         m.step()
@@ -230,4 +232,5 @@ def profile_executable(data: bytes, max_steps: int = 5_000_000,
         "output": m.output_text(),
         "opcodes": dict(counts.most_common()),
         "categories": dict(categories.most_common()),
+        "hotspots": [(f"0x{pc:08x}", count) for pc, count in pc_counts.most_common()],
     }

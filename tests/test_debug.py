@@ -104,6 +104,8 @@ class TestDebugger(unittest.TestCase):
         self.assertIn("exit", result["opcodes"])
         self.assertGreater(result["categories"]["branch"], 0)
         self.assertEqual(sum(result["opcodes"].values()), result["steps"])
+        self.assertEqual(sum(count for _, count in result["hotspots"]), result["steps"])
+        self.assertRegex(result["hotspots"][0][0], r"^0x[0-9a-f]{8}$")
 
         # The cached decode path must match an uncached manual profile exactly.
         m = Machine()

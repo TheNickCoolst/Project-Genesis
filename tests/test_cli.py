@@ -106,6 +106,7 @@ class TestCLI(unittest.TestCase):
             r = cli("profile", str(exe))
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("top opcodes", r.stdout)
+            self.assertIn("hotspots:", r.stdout)
             self.assertIn("steps=", r.stdout)
             # Scripted debugger session: list registers, single-step 3 times, continue, quit.
             commands = "r\ns\ns\ns\nc 100000\nq\n"
@@ -113,6 +114,12 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("GENESIS-DEBUG", r.stdout)
             self.assertIn("stop: halted", r.stdout)
+            patch = "p 0x20000 0x12345678\nm 0x20000 1\np 0x20002 1\nq\n"
+            r = cli("debug", str(exe), input_text=patch)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("patched 0x00020000: 0x00000000 -> 0x12345678", r.stdout)
+            self.assertIn("12345678", r.stdout)
+            self.assertIn("error:", r.stdout)
 
     def test_fsck_cli_on_boot_image(self):
         image = ROOT / "build" / "genesis.img"

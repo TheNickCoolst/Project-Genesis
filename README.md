@@ -60,8 +60,8 @@ python3 -m genesis asm prog.asm -o prog.geno
 python3 -m genesis link prog.geno -o prog.gex
 python3 -m genesis disasm prog.gex --info
 python3 -m genesis run prog.gex
-python3 -m genesis debug prog.gex          # interaktiver Debugger
-python3 -m genesis profile prog.gex --json build/profile.json
+python3 -m genesis debug prog.gex          # interaktiver Debugger (p ADDR WORD patcht RAM)
+python3 -m genesis profile prog.gex --json build/profile.json  # opcodes + PC hotspots
 python3 -m genesis info build/genesis.img  # GEX1/GENO1/GFS1/Disk-Image
 python3 -m genesis fsck build/genesis.img
 python3 -m genesis doctor                  # toolchain and build artifacts check

@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Profiler-Hotspots, Debugger-Patch)
+
+### Debugger, Profiler und Tests
+- `profile_executable` liefert jetzt zusätzlich `hotspots`: je Programmzähler die
+  Anzahl der ausgeführten Instruktionen, absteigend sortiert (`0x...`-Adressen).
+  `genesis profile` zeigt die heißesten Adressen unter `hotspots:` an; die Summe
+  der Hotspot-Zähler entspricht der Schrittzahl.
+- Debugger-Befehl `p ADDR WORD`: patcht ein 32-Bit-Wort im RAM (nur ausgerichtet
+  und innerhalb des RAM), gibt alt -> neu aus und nutzt den normalen
+  Schreibpfad (Decode-Cache wird invalidiert). Die Hilfe `h` nennt den Befehl.
+- Bestehende Tests erweitert: Hotspot-Summe/Format in
+  `tests/test_debug.py::test_profile_opcode_histogram`, Hotspot-Ausgabe und
+  Patch-Sitzung in `tests/test_cli.py::test_debugger_and_profile_cli`.
+- Idee 221 (Disassembler mit Labels) als Bestand geprüft: `disassemble_object`
+  nutzt die Symboltabelle des GENO1-Objekts, Test in `tests/test_toolchain.py`.
+- `SPRINT_100.md`: Ideen 238 und 240 umgesetzt, 221 als Bestand erledigt;
+  Fortschritt 20/100. Kein Emulator-/Kernel-Code geändert; Standard-Image unverändert.
+
 ## Unveröffentlicht — 21.12.2026 (100-Ideen-Sprint: Objdump, Symtab, JSON, Fuzz)
 
 ### Toolchain, CLI und Tests

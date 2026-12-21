@@ -10,8 +10,8 @@ Arbeitsbranch `main`; alle Änderungen sind über PRs gemergt und gepusht.
 - Kernel: 243.448 Byte (Code 153.564, Daten 89.848), Entry `0x00010000`.
 - Bootloader: 435 Byte (Limit 512). Apps: 8 (Inodes 6–13), Root: 12 Dateien, GFS1 fsck clean.
 - Tests: **248/248 bestanden**, 0 fehlgeschlagen, 0 Fehler, 0 übersprungen,
-  124,331 s im vollständigen Lauf (`build/test_results.json`,
-  `2026-12-21T16:21:08.512290+00:00`).
+  119,653 s im vollständigen Lauf (`build/test_results.json`,
+  `2026-12-21T16:30:45.025341+00:00`).
 - Fast-Lauf: überspringt die beiden GUI/3D-Tests (`--fast`; kein neuer Fast-Lauf
   erfasst, `build/test_results_fast.json` ist historisch).
 - Benchmarks (21.12.2026, `build/benchmarks_final_boot.json`, O1-Image `c11880e7…af32`):

@@ -288,7 +288,7 @@ def cmd_debug(args) -> int:
             if cmd in ("q", "quit"):
                 break
             if cmd in ("h", "help"):
-                print("b ADDR | bd ADDR | w ADDR | bl | s [N] | c [N] | r | m ADDR [N] | d [ADDR [N]] | st | stk [N] | bt | hist [N] | q")
+                print("b ADDR | bd ADDR | w ADDR | bl | p ADDR WORD | s [N] | c [N] | r | m ADDR [N] | d [ADDR [N]] | st | stk [N] | bt | hist [N] | q")
             elif cmd == "b":
                 dbg.add_breakpoint(int(parts[1], 0)); print("breakpoint set")
             elif cmd == "bd":
@@ -297,6 +297,14 @@ def cmd_debug(args) -> int:
                 dbg.add_watchpoint(int(parts[1], 0)); print("watchpoint set")
             elif cmd == "bl":
                 print(" ".join(f"0x{x:08x}" for x in sorted(dbg.breakpoints)) or "no breakpoints")
+            elif cmd == "p":
+                addr = int(parts[1], 0)
+                value = int(parts[2], 0) & 0xFFFFFFFF
+                if addr < 0 or addr % 4 or addr + 4 > m.ram_size:
+                    raise ValueError("patch address must be word aligned inside RAM")
+                old = m.read_u32(addr)
+                m.write_u32(addr, value)
+                print(f"patched 0x{addr:08x}: 0x{old:08x} -> 0x{value:08x}")
             elif cmd == "s":
                 count = int(parts[1], 0) if len(parts) > 1 else 1
                 entry = None
@@ -370,6 +378,10 @@ def cmd_profile(args) -> int:
     for name, count in list(result["opcodes"].items())[:args.top]:
         pct = (100.0 * count / result["steps"]) if result["steps"] else 0.0
         print(f"  {name:<8} {count:9d}  {pct:5.1f}%")
+    print("hotspots:")
+    for addr, count in result.get("hotspots", [])[:args.top]:
+        pct = (100.0 * count / result["steps"]) if result["steps"] else 0.0
+        print(f"  {addr}  {count:9d}  {pct:5.1f}%")
     return 0 if result["fault"] is None else 1
 
 
