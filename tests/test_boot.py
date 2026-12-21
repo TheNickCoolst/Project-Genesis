@@ -1039,6 +1039,7 @@ class TestBootIntegration(unittest.TestCase):
 
     def test_shell_df_blocks_and_recovery_error(self):
         script = (
+            "fsck\n"
             "df\n"
             "df | grep GFS1\n"
             "df | head 1\n"
@@ -1077,24 +1078,106 @@ class TestBootIntegration(unittest.TestCase):
         def df_body(used):
             return header + f"GFS1        2032  {used}  {2032 - used}  512\n"
 
-        self.assertEqual(body_of("df"), df_body(398))
-        self.assertEqual(body_of("df | grep GFS1"), "GFS1        2032  398  1634  512\n")
+        base_blocks = int(re.search(r"blocks=(\d+)", body_of("fsck")).group(1))
+        self.assertEqual(body_of("df"), df_body(base_blocks))
+        self.assertEqual(body_of("df | grep GFS1"),
+                         f"GFS1        2032  {base_blocks}  {2032 - base_blocks}  512\n")
         self.assertEqual(body_of("df | head 1"), header)
         self.assertEqual(body_of("df extra"), "usage: df\n")
-        self.assertEqual(body_of("df", 1), df_body(399))
-        self.assertEqual(body_of("df", 2), df_body(400))
-        self.assertEqual(body_of("df", 3), df_body(400))
-        self.assertEqual(body_of("df", 4), df_body(400))
-        self.assertEqual(body_of("df", 5), df_body(400))
-        self.assertIn("fsck: clean", body_of("fsck"))
-        fsck_blocks = int(re.search(r"blocks=(\d+)", body_of("fsck")).group(1))
-        self.assertEqual(fsck_blocks, 398)
+        self.assertEqual(body_of("df", 1), df_body(base_blocks + 1))
+        self.assertEqual(body_of("df", 2), df_body(base_blocks + 2))
+        self.assertEqual(body_of("df", 3), df_body(base_blocks + 2))
+        self.assertEqual(body_of("df", 4), df_body(base_blocks + 2))
+        self.assertEqual(body_of("df", 5), df_body(base_blocks + 2))
+        self.assertIn("fsck: clean", body_of("fsck", 1))
+        fsck_blocks = int(re.search(r"blocks=(\d+)", body_of("fsck", 1)).group(1))
+        self.assertEqual(fsck_blocks, base_blocks)
         self.assertEqual(body_of("df", 6), df_body(fsck_blocks))
         fs = extract_fs(bytes(m.disk))
         self.assertEqual(fs.fsck(quiet=True), 0)
         names = {entry["name"] for entry in fs.list_dir()}
         for gone in ("a.txt", "df.txt", "empty.txt", "d"):
             self.assertNotIn(gone, names)
+
+    def test_sys_getppid_time_clock_and_sleep(self):
+        timer_app = compile_guest('''
+        use std;
+        fn main() -> int {
+            let mut ppid: int = sys_getppid();
+            let mut t0: int = sys_time();
+            let mut c0: int = sys_clock();
+            let mut z: int = sys_sleep(0);
+            let mut bad: int = sys_sleep(0 - 5);
+            let mut t1: int = sys_time();
+            let mut c1: int = sys_clock();
+            let mut r: int = sys_sleep(3000);
+            let mut t2: int = sys_time();
+            let mut c2: int = sys_clock();
+            puts("proc: "); print_int(ppid); println();
+            puts("time: "); print_bool(t1 >= t0); putc(32);
+            print_bool(c1 >= c0); putc(32); print_bool(c2 >= c1); println();
+            puts("sleep: "); print_int(z); putc(32); print_int(bad); putc(32);
+            print_int(r); putc(32); print_bool(t2 - t1 >= 3000); putc(32);
+            print_bool(c2 - c1 >= 3000); println();
+            return 0;
+        }
+        ''')
+        sleeper = compile_guest('''
+        use std;
+        fn main() -> int {
+            puts("slp-start ");
+            let mut start: int = sys_time();
+            let mut r: int = sys_sleep(200000);
+            let mut end: int = sys_clock();
+            puts("slp-end "); print_int(r); putc(32);
+            print_bool(end - start >= 200000); println();
+            return 0;
+        }
+        ''')
+        fast = compile_guest('''
+        use std;
+        fn main() -> int {
+            puts("fast-run"); println();
+            return 0;
+        }
+        ''')
+        disk = disk_with_apps({"timer.gx": timer_app, "sleeper.gx": sleeper,
+                               "fast.gx": fast})
+        script = ("run timer.gx\n"
+                  "spawn sleeper.gx\n"
+                  "spawn fast.gx\n"
+                  "ps\n"
+                  "wait 2\n"
+                  "ps\n"
+                  "wait 1\n"
+                  "ps\n"
+                  "exit\n")
+        m = boot(script, disk=disk, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1500:])
+        self.assertEqual(m.exit_code, 0, msg=out[-1500:])
+        self.assertEqual(out.count("KERNEL PANIC"), 0)
+        self.assertIn("proc: 0\n", out)
+        self.assertIn("time: true true true\n", out)
+        self.assertIn("sleep: 0 -1 0 true true\n", out)
+        self.assertIn("slp-end 0 true\n", out)
+        start = out.find("slp-start ")
+        run_fast = out.find("fast-run\n")
+        end = out.find("slp-end ")
+        self.assertGreaterEqual(start, 0, msg=out[-1000:])
+        self.assertGreater(run_fast, start, msg=out[-1000:])
+        self.assertGreater(end, run_fast, msg=out[-1000:])
+        ps_ready = out[out.find("genesis> ps\n"):out.find("genesis> wait 2\n")]
+        self.assertRegex(ps_ready, r"1\s+ready\s+0x[0-9A-Fa-f]+\s+0\s+\d+\s+1\s+0\s+0")
+        self.assertRegex(ps_ready, r"2\s+ready\s+0x[0-9A-Fa-f]+\s+0\s+\d+\s+1\s+0\s+0")
+        ps_sleep = out[out.find("genesis> ps\n", out.find("genesis> wait 2\n")):
+                       out.find("genesis> wait 1\n")]
+        self.assertRegex(ps_sleep, r"1\s+waiting\s+0x[0-9A-Fa-f]+\s+0\s+\d+\s+1\s+0\s+0")
+        self.assertNotIn("2   exited", ps_sleep)
+        ps_done = out[out.find("genesis> ps\n", out.find("genesis> wait 1\n")):]
+        self.assertNotIn("waiting", ps_done)
+        self.assertNotIn("ready", ps_done)
+        self.assertIn("[program returned 0]", out)
 
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
