@@ -39,6 +39,7 @@ MASK32 = 0xFFFFFFFF
 SIGN32 = 0x80000000
 
 _unpack_from = struct.unpack_from
+_unpack_u32 = struct.Struct("<I").unpack_from
 _pack_into = struct.pack_into
 _ICODE_LIMIT = 131072
 
@@ -1431,7 +1432,7 @@ class Machine:
             pc = self.pc & MASK32
             cycles = self.cycles
             retired = self.retired
-            unpack_from = _unpack_from
+            unpack_from = _unpack_u32
             pack_into = _pack_into
             status = csr[CSR_STATUS]
             timecmp = csr[CSR_TIMECMP]
@@ -1488,9 +1489,12 @@ class Machine:
                     continue
                 if self.waiting_for_input:
                     self.waiting_for_input = False
-                word = unpack_from("<I", ram, pc)[0]
-                entry = icache.get(pc)
-                if entry is None or entry[0] != word:
+                word = unpack_from(ram, pc)[0]
+                try:
+                    entry = icache[pc]
+                    if entry[0] != word:
+                        raise KeyError
+                except KeyError:
                     op = (word >> 24) & 0xFF
                     rd = (word >> 20) & 0xF
                     rs1 = (word >> 16) & 0xF
@@ -1540,7 +1544,7 @@ class Machine:
                     addr = (a + imm16) & MASK32
                     if (addr & 3) == 0 and addr + 4 <= ram_size:
                         if rd and rd != 15:
-                            regs[rd] = unpack_from("<I", ram, addr)[0]
+                            regs[rd] = unpack_from(ram, addr)[0]
                     else:
                         next_pc = -1
                 elif op == 0x27:  # sw

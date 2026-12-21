@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Scheduler-Profil: Decode-Lookup in `Machine.run`)
+
+### Interpreter (`genesis/cpu.py`, nur Decode-Lookup in `run()`)
+- cProfile im Scheduler-Pfad (2.962.732 Schritte): `Machine.run` 1,306 s (71,9 %),
+  `_struct.unpack_from` 0,167 s (9,2 %, 3.292.239 Aufrufe), `dict.get` 0,151 s
+  (8,3 %, 3.002.156 Aufrufe). Beide Rest-Anteile liegen über 5 %, daher Änderung.
+- `run()` nutzt ein gebundenes `struct.Struct("<I").unpack_from` und direkten
+  Cache-Zugriff `icache[pc]` mit `KeyError`-Fallback statt `icache.get(pc)`.
+  `step()`, `_execute()`, `Debugger` und `isa` sind unverändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 0,659 s | **0,617 s** | −6,5 % (1,07×) |
+| Boot + `run fib.gx` | 0,898 s | **0,837 s** | −6,7 % (1,07×) |
+| Scheduler 2× `fib.gx`, Median | 1,174 s | **1,116 s** | −4,9 % |
+| CPU-Interpretation (best) | 2,664 Mio. Instr./s | **2,779 Mio. Instr./s** | +4,3 % |
+| Debugger-Profil `fib.gx` | 0,995 Mio. Schritte/s | **1,004 Mio. Schritte/s** | +0,9 % |
+| cProfile Scheduler gesamt | 1,816 s | **1,501 s** | −17,3 % |
+
+Boot-Zyklen (1.905.910 / 2.385.768), Scheduler-Zyklen und `retired` (2.962.732),
+Exit-Code 0, Ausgabelängen (596 / 833 / 1.597 Byte), SHA256 (`2e556495…8a34` /
+`609d2b8b…8bcb` / `a7ae0f06…831b`), Scheduler-Zähler (103 Switches, 100 Timer-IRQs,
+1 Yield, 2 Programme, 28.764 Zyklen/Switch) und CPU-Schritte (400.004) sind identisch.
+Quellen: `build/benchmarks_before_schedlookup.json`, `build/benchmarks_after_schedlookup.json`.
+
+### Tests
+- Volle lokale Suite: **207/207 grün in 107,3 s** (Testausführung 104,0 s).
+- `BENCHMARKS.md` Abschnitt 16 und `TECHNICAL_DEBT.md` TD-09 aktualisiert.
+- Standard-Image unverändert: Kernel 243.448 B, SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
 ## Unveröffentlicht — 21.12.2026 (Test: Timer-Pfade deterministisch vs. Wanduhr)
 
 ### Tests
