@@ -61,6 +61,7 @@ const HEAP_ALIGN: int = 8;
 var heap_cur: int = 0;
 var heap_end: int = 0;
 var heap_free_head: int = 0;
+var heap_start: int = 0;
 const HEAP_HEADER: int = 8;
 
 fn in_user_mode() -> bool {
@@ -145,83 +146,159 @@ fn heap_init() -> int {
     if base < 0 {
         return 0 - 1;
     }
+    heap_start = base;
     heap_cur = base;
     heap_end = base;
     heap_free_head = 0;
     return base;
 }
 
-// Heap block header: 2 words before the returned pointer: [next_free, size|1]
-// (bit 0 marks a freed block).  Payload is zeroed on every allocation.
-// heap_alloc reuses freed blocks first-fit, else bumps SYS_BRK.
-fn heap_alloc(bytes: int) -> ptr {
-    let mut want_bytes: int = bytes;
-    if want_bytes <= 0 {
-        want_bytes = HEAP_ALIGN;
+fn heap_prev_block(blk: int) -> int {
+    let mut pos: int = heap_start;
+    let mut prev: int = 0;
+    while pos < blk && pos < heap_cur {
+        let mut sz: int = read32(pos + 4) & (0 - 2);
+        if sz <= 0 { return 0; }
+        prev = pos;
+        pos += HEAP_HEADER + sz;
     }
-    let mut need: int = (want_bytes + HEAP_ALIGN - 1) & (0 - HEAP_ALIGN);
-    if heap_cur == 0 {
-        if heap_init() < 0 {
-            return as_ptr(0);
-        }
-    }
-    // First-fit search through the free list.
+    if pos == blk { return prev; }
+    return 0;
+}
+
+fn heap_unlink(target: int) {
     let mut prev: int = 0;
     let mut cur: int = heap_free_head;
     while cur != 0 {
-        let mut raw_size: int = read32(cur + 4);
-        let mut blk_size: int = raw_size & (0 - 2);
+        let mut nxt: int = read32(cur);
+        if cur == target {
+            if prev == 0 { heap_free_head = nxt; } else { write32(prev, nxt); }
+            write32(cur, 0);
+            return;
+        }
+        prev = cur;
+        cur = nxt;
+    }
+}
+
+// Heap block header: 2 words before the returned pointer: [next_free, size|1]
+// (bit 0 marks a freed block).  Payload is zeroed on every allocation.
+// heap_alloc reuses freed blocks first-fit and splits large ones.
+fn heap_alloc(bytes: int) -> ptr {
+    let mut want: int = bytes;
+    if want <= 0 { want = HEAP_ALIGN; }
+    let mut need: int = (want + HEAP_ALIGN - 1) & (0 - HEAP_ALIGN);
+    if heap_cur == 0 {
+        if heap_init() < 0 { return as_ptr(0); }
+    }
+    let mut prev: int = 0;
+    let mut cur: int = heap_free_head;
+    while cur != 0 {
+        let mut blk_size: int = read32(cur + 4) & (0 - 2);
         let mut next: int = read32(cur);
         if blk_size >= need {
-            if prev == 0 {
+            let mut use_size: int = blk_size;
+            if blk_size >= need + HEAP_HEADER + HEAP_ALIGN {
+                use_size = need;
+                let mut rem: int = cur + HEAP_HEADER + need;
+                write32(rem, next);
+                write32(rem + 4, (blk_size - need - HEAP_HEADER) | 1);
+                if prev == 0 { heap_free_head = rem; } else { write32(prev, rem); }
+            } else if prev == 0 {
                 heap_free_head = next;
             } else {
                 write32(prev, next);
             }
-            write32(cur + 4, blk_size);
-            let mut payload: int = cur + HEAP_HEADER;
-            let mut z: int = payload;
-            let mut left: int = blk_size / 4;
-            while left > 0 {
-                write32(z, 0);
-                z += 4;
-                left -= 1;
-            }
-            return as_ptr(payload);
+            write32(cur, 0);
+            write32(cur + 4, use_size);
+            mem_zero(as_ptr(cur + HEAP_HEADER), use_size / 4);
+            return as_ptr(cur + HEAP_HEADER);
         }
         prev = cur;
         cur = next;
     }
     let mut total: int = HEAP_HEADER + need;
     if heap_cur + total > heap_end {
-        let mut want: int = heap_cur + total;
-        if sys_brk(want) != want {
-            return as_ptr(0);
-        }
-        heap_end = want;
+        let mut brk_to: int = heap_cur + total;
+        if sys_brk(brk_to) != brk_to { return as_ptr(0); }
+        heap_end = brk_to;
     }
     let mut blk: int = heap_cur;
     write32(blk, 0);
     write32(blk + 4, need);
     heap_cur += total;
+    mem_zero(as_ptr(blk + HEAP_HEADER), need / 4);
     return as_ptr(blk + HEAP_HEADER);
 }
 
 // Return a block to the free list (double free is ignored via the free bit).
-// Freed blocks are reused by heap_alloc; there is no coalescing.
+// Adjacent free blocks before and after are merged into one larger block.
 fn heap_free(p: ptr) {
     let mut addr: int = raw(p);
-    if addr == 0 {
-        return;
-    }
+    if addr == 0 { return; }
     let mut blk: int = addr - HEAP_HEADER;
+    if blk < heap_start || blk >= heap_cur { return; }
     let mut raw_size: int = read32(blk + 4);
-    if (raw_size & 1) != 0 {
-        return;
+    if (raw_size & 1) != 0 { return; }
+    let mut base: int = blk;
+    let mut base_size: int = raw_size & (0 - 2);
+    if base_size <= 0 { return; }
+    write32(base + 4, base_size | 1);
+    write32(base, 0);
+    let mut in_list: bool = false;
+    let mut prev: int = heap_prev_block(blk);
+    if prev != 0 {
+        let mut praw: int = read32(prev + 4);
+        let mut psize: int = praw & (0 - 2);
+        if (praw & 1) != 0 && prev + HEAP_HEADER + psize == blk {
+            base = prev;
+            base_size = psize + HEAP_HEADER + base_size;
+            write32(base + 4, base_size | 1);
+            in_list = true;
+        }
     }
-    write32(blk, heap_free_head);
-    write32(blk + 4, raw_size | 1);
-    heap_free_head = blk;
+    let mut next_blk: int = base + HEAP_HEADER + base_size;
+    if next_blk < heap_cur {
+        let mut nraw: int = read32(next_blk + 4);
+        let mut nsize: int = nraw & (0 - 2);
+        if (nraw & 1) != 0 && nsize > 0 && next_blk + HEAP_HEADER + nsize <= heap_cur {
+            base_size += HEAP_HEADER + nsize;
+            write32(base + 4, base_size | 1);
+            heap_unlink(next_blk);
+        }
+    }
+    if !in_list {
+        write32(base, heap_free_head);
+        heap_free_head = base;
+    }
+}
+
+// Allocate zeroed memory (heap_alloc zeroes every returned payload).
+fn heap_calloc(bytes: int) -> ptr {
+    return heap_alloc(bytes);
+}
+
+// Write heap stats as 4 words: [free_bytes, used_bytes, free_blocks, used_blocks].
+// Sizes count payload bytes without the 8-byte block headers.
+fn heap_stats(out: ptr) {
+    let mut free_bytes: int = 0;
+    let mut used_bytes: int = 0;
+    let mut free_blocks: int = 0;
+    let mut used_blocks: int = 0;
+    let mut pos: int = heap_start;
+    while pos < heap_cur {
+        let mut raw_size: int = read32(pos + 4);
+        let mut sz: int = raw_size & (0 - 2);
+        if sz <= 0 { break; }
+        if (raw_size & 1) != 0 { free_bytes += sz; free_blocks += 1; }
+        else { used_bytes += sz; used_blocks += 1; }
+        pos += HEAP_HEADER + sz;
+    }
+    let mut dst: int = raw(out);
+    write32(dst, free_bytes);
+    write32(dst + 4, used_bytes);
+    write32(dst + 8, free_blocks);
+    write32(dst + 12, used_blocks);
 }
 
 // Kernel-mode output capture used by the shell for '>' and '>>' redirection.

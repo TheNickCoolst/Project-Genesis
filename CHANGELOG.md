@@ -1,5 +1,34 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Heap: Koaleszenz, Split, calloc und stats)
+
+### User-Space-Heap (`lib/std.gen`)
+- **Koaleszenz `#81`:** `heap_free` führt benachbarte freie Blöcke vorwärts und
+  rückwärts zu einem größeren Block zusammen. `heap_prev_block` findet den
+  physischen Vorgänger, `heap_unlink` entfernt einen verschmolzenen Block aus
+  der Freiliste. Doppel-Free bleibt über das Frei-Bit wirkungslos.
+- **Blockteilung `#82`:** `heap_alloc` teilt einen freien Block, wenn der Rest
+  mindestens Header + 8 Bytes hat. Der Rest bleibt als eigener freier Block in
+  der Freiliste. Der gesamte Rückgabepuffer wird mit `mem_zero` genullt.
+- **`heap_calloc` `#84`:** liefert genullten Speicher (nutzt das Nullverhalten
+  von `heap_alloc`).
+- **`heap_stats` `#89`:** schreibt 4 Wörter `[free_bytes, used_bytes,
+  free_blocks, used_blocks]` in einen Puffer. Bytes zählen nur Payload ohne
+  8-Byte-Header.
+- Kernel-Image wächst trotzdem, weil `lib/std.gen` in den Kernel einkompiliert
+  wird: 260.036 B (Code 170.104, Daten 89.892), 1.116 B frei vor LBA 512.
+
+### Tests
+- Neuer Boot-Test `test_heap_coalesce_split_calloc_stats`: Stats bei Init,
+  Alloc, teilweisem Free, Merge, komplett frei, Doppel-Free, Split mit
+  Restblock, Re-Merge, Calloc-Nullung auch bei Wiederverwendung, Vorwärts-
+  und Rückwärts-Koaleszenz inkl. Dreifach-Merge, OOM (`heap_alloc(300000)`)
+  und weitere Alloc/Free nach OOM.
+- Bestehende Heap-Tests (`heapfree`, Syscall-Heap) bleiben grün.
+- Volle lokale Suite nach dieser Änderung: 192/192 grün in 369,6 s.
+- Image-SHA256
+  `01590ee3ceeff509ac2d768f7d966fbe9193b3ae2901e09af855626af65d929c`.
+
 ## Unveröffentlicht — 21.12.2026 (Prozesse: getppid, time/clock und Scheduler-Sleep)
 
 ### Prozesse und Syscalls (`os/proc.gen`, `lib/std.gen`, `os/shell.gen`)
