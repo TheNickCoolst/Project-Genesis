@@ -119,6 +119,35 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("fsck: clean", r.stdout)
 
+    def test_info_json_for_executable_and_object(self):
+        from tools.mkfs import GFSImage
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "prog.gen"
+            src.write_text("fn main() -> int { return 1; }\n")
+            exe = Path(tmp) / "prog.gex"
+            obj = Path(tmp) / "prog.geno"
+            r = cli("compile", str(src), "-o", str(exe), "--obj", str(obj), "--quiet")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = cli("info", str(exe), "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            exe_info = json.loads(r.stdout)
+            self.assertEqual(exe_info["format"], "GEX1")
+            self.assertEqual(exe_info["entry"], "0x00010000")
+            self.assertGreater(exe_info["code_size"], 0)
+            r = cli("info", str(obj), "--json")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            obj_info = json.loads(r.stdout)
+            self.assertEqual(obj_info["format"], "GENO1")
+            self.assertEqual(obj_info["entry"], "_start")
+            self.assertEqual([s["name"] for s in obj_info["sections"]], [".text", ".data"])
+            self.assertEqual(obj_info["symbols"][0]["name"], "_start")
+            fs = Path(tmp) / "fs.img"
+            fs.write_bytes(bytes(GFSImage().data))
+            r = cli("info", str(fs), "--json")
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("only available for GEX1 and GENO1", r.stderr)
+            self.assertEqual(r.stdout, "")
+
     def test_info_gfs_images_and_unknown_format(self):
         from tools.mkfs import GFSImage, build_disk_image
         with tempfile.TemporaryDirectory() as tmp:
