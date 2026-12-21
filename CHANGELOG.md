@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-20: PROJECT_STATE und FINAL_REPORT im Guard)
+
+### Tests und Dokumentation
+- `PROJECT_STATE.md` und `FINAL_REPORT.md` auf aktuelle Zahlen gezogen: 208 Tests,
+  Modulaufschlüsselung (ISA 18, CPU 50, Toolchain 20, Sprache 48, FS 21, Debugger 6,
+  Boot 33, CLI 9, Runner 3), Lauf-Metadaten (106,614 s, Zeitstempel
+  `2026-12-21T08:51:37.681432+00:00`), Image-SHA `c11880e7…af32`, Kernel 243.448 B.
+  `PROJECT_STATE.md` nennt jetzt Stand 21.12.2026 und Branch `main`; aktuelle
+  Benchmarks aus `BENCHMARKS.md` Abschnitten 13–17; `FINAL_REPORT.md` kennzeichnet
+  die Funktionsbeschreibungen als Checkpoint 20.12.2026.
+- Guard-Test `test_documented_test_counts_match_discovered_suite` erweitert: prüft
+  zusätzlich `PROJECT_STATE.md` (Gesamt, bestandene Zahl, Modulaufschlüsselung) und
+  `FINAL_REPORT.md` (Gesamt, „grüne Tests“, „substanzielle“, Schlussfolgerung).
+  Lauf-Metadaten (Dauer/Zeitstempel) bleiben außen vor, weil sie sich pro Lauf ändern.
+- `TECHNICAL_DEBT.md` TD-20 als weitgehend behoben aktualisiert (offen:
+  Historienabschnitte, Docs-Generator, optionale Metadaten-Generierung).
+- Volle lokale Suite: **208/208 grün in 106,6 s** (Testausführung 106,6 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
 ## Unveröffentlicht — 21.12.2026 (TD-20: Doku-Testzahlen automatisch geprüft)
 
 ### Tests und Dokumentation
