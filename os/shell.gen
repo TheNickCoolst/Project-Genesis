@@ -13,6 +13,7 @@ var arg_count: int = 0;
 var text_buf: [int; 2048];
 var fbuf: [int; 2304];
 var script_buf: [int; 2304];
+var redir_buf: [int; 2048];
 var hist_lines: [int; 640];
 var hist_count: int = 0;
 
@@ -361,15 +362,143 @@ fn shell_copy_error(code: int) {
     }
 }
 
+fn shell_is_builtin(name: ptr) -> bool {
+    if str_eq(name, "help") { return true; }
+    if str_eq(name, "exit") { return true; }
+    if str_eq(name, "echo") { return true; }
+    if str_eq(name, "which") { return true; }
+    if str_eq(name, "ls") { return true; }
+    if str_eq(name, "cat") { return true; }
+    if str_eq(name, "wc") { return true; }
+    if str_eq(name, "head") { return true; }
+    if str_eq(name, "tail") { return true; }
+    if str_eq(name, "grep") { return true; }
+    if str_eq(name, "calc") { return true; }
+    if str_eq(name, "sleep") { return true; }
+    if str_eq(name, "write") { return true; }
+    if str_eq(name, "touch") { return true; }
+    if str_eq(name, "cp") { return true; }
+    if str_eq(name, "mv") { return true; }
+    if str_eq(name, "edit") { return true; }
+    if str_eq(name, "rm") { return true; }
+    if str_eq(name, "mkdir") { return true; }
+    if str_eq(name, "stat") { return true; }
+    if str_eq(name, "run") { return true; }
+    if str_eq(name, "spawn") { return true; }
+    if str_eq(name, "wait") { return true; }
+    if str_eq(name, "ps") { return true; }
+    if str_eq(name, "prio") { return true; }
+    if str_eq(name, "limit") { return true; }
+    if str_eq(name, "kill") { return true; }
+    if str_eq(name, "sh") { return true; }
+    if str_eq(name, "fsck") { return true; }
+    if str_eq(name, "history") { return true; }
+    if str_eq(name, "clear") { return true; }
+    if str_eq(name, "sysinfo") { return true; }
+    return false;
+}
+
+// Write or append count captured characters from redir_buf to target.
+// Returns 0, -1 output too large, -2 write failed, -3 target is a directory,
+// -4 existing file unreadable.
+fn shell_redir_save(target: ptr, append: bool, count: int) -> int {
+    if count < 0 || count > 2047 {
+        return 0 - 1;
+    }
+    let mut rb: int = raw(addr(redir_buf));
+    if !append {
+        write32(rb + count * 4, 0);
+        if fs_write_text(target, as_ptr(rb), count + 1) == 0 {
+            return 0 - 2;
+        }
+        return 0;
+    }
+    let mut base: int = raw(addr(fbuf));
+    let mut have: int = 0;
+    let mut ino: int = fs_resolve(target);
+    if ino != 0 {
+        if inode_read(ino) != 1 {
+            return 0 - 3;
+        }
+        let mut size: int = fs_load_inode(ino, base, (FBUF_WORDS - 1) * 4);
+        if size < 0 {
+            return 0 - 4;
+        }
+        let mut words: int = size / 4;
+        while have < words && read32(base + have * 4) != 0 {
+            have += 1;
+        }
+    }
+    if have + count + 1 > FBUF_WORDS {
+        return 0 - 1;
+    }
+    let mut i: int = 0;
+    while i < count {
+        write32(base + (have + i) * 4, read32(rb + i * 4));
+        i += 1;
+    }
+    write32(base + (have + count) * 4, 0);
+    if fs_write_text(target, as_ptr(base), have + count + 1) == 0 {
+        return 0 - 2;
+    }
+    return 0;
+}
+
+fn shell_redir_error(code: int) {
+    if code == 0 - 1 {
+        puts("redirect: output too large\n");
+    } else if code == 0 - 2 {
+        puts("redirect: cannot write file\n");
+    } else if code == 0 - 3 {
+        puts("redirect: destination is a directory\n");
+    } else {
+        puts("redirect: cannot read file\n");
+    }
+}
+
+// Tokenize one line, split off '>' or '>> <file>', run the command and save output.
 fn shell_execute_line(nwords: int) {
     shell_tokenize(nwords);
     if arg_count == 0 {
         return;
     }
+    let mut ri: int = 1;
+    while ri < arg_count {
+        if str_eq(arg_ptr(ri), ">") || str_eq(arg_ptr(ri), ">>") {
+            break;
+        }
+        ri += 1;
+    }
+    if ri >= arg_count {
+        shell_dispatch();
+        return;
+    }
+    let mut append: bool = str_eq(arg_ptr(ri), ">>");
+    if ri + 1 >= arg_count {
+        puts("redirect: missing file name\n");
+        return;
+    }
+    let mut target: ptr = arg_ptr(ri + 1);
+    let mut saved: int = arg_count;
+    arg_count = ri;
+    out_capture_start(raw(addr(redir_buf)), 2047);
+    shell_dispatch();
+    let mut total: int = out_capture_stop();
+    arg_count = saved;
+    let mut r: int = shell_redir_save(target, append, total);
+    if r < 0 {
+        shell_redir_error(r);
+    }
+}
+
+fn shell_dispatch() {
     if cmd_is("help") {
         puts("GENESIS shell commands:\n");
         puts("  help                 show this help\n");
         puts("  echo <text...>       print text\n");
+        puts("  which <cmd>          show whether cmd is a shell builtin\n");
+        puts("  cmd > <file>         redirect output to a file (replaces it)\n");
+        puts("  cmd >> <file>        redirect output to a file (appends)\n");
         puts("  ls [path]            list a directory\n");
         puts("  cat <file>...        print one or more text files\n");
         puts("  wc <file>...         count chars, words, lines and bytes\n");
@@ -402,6 +531,21 @@ fn shell_execute_line(nwords: int) {
         return;
     }
     if cmd_is("exit") {
+        return;
+    }
+    if cmd_is("which") {
+        if arg_count < 2 {
+            usage("which <command>");
+            return;
+        }
+        if shell_is_builtin(arg_ptr(1)) {
+            puts(arg_ptr(1));
+            puts(": shell builtin\n");
+        } else {
+            puts("which: not found: ");
+            puts(arg_ptr(1));
+            println();
+        }
         return;
     }
     if cmd_is("echo") {

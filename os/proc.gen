@@ -341,7 +341,7 @@ fn proc_sys_write(pid: int, fd: int, vaddr: int, words: int) -> int {
     let mut phys: int = proc_slot[pid] + (vaddr - USER_VBASE);
     let mut i: int = 0;
     while i < words {
-        write32(CONSOLE_TX, read32(phys + i * 4) & 255);
+        putc(read32(phys + i * 4) & 255);
         i += 1;
     }
     return words;

@@ -178,6 +178,100 @@ class TestBootIntegration(unittest.TestCase):
         for gone in ("a.txt", "b.txt", "c.txt", "empty.txt", "t1.txt", "t2.txt", "lines.txt"):
             self.assertNotIn(gone, names)
 
+    def test_shell_which_and_redirection(self):
+        script = (
+            "write a.txt alpha beta\n"
+            "which echo\n"
+            "which which\n"
+            "which nosuch\n"
+            "which\n"
+            "echo hello > out.txt\n"
+            "cat out.txt\n"
+            "echo second line >> out.txt\n"
+            "cat out.txt\n"
+            "cat a.txt > copy.txt\n"
+            "grep beta a.txt > tmp.txt\n"
+            "cat tmp.txt\n"
+            "rm a.txt\n"
+            "head out.txt 1 > tmp.txt\n"
+            "cat tmp.txt\n"
+            "rm tmp.txt\n"
+            "ls > list.txt\n"
+            "echo one > short.txt\n"
+            "echo four >> short.txt\n"
+            "cat short.txt\n"
+            "echo replaced > short.txt\n"
+            "cat short.txt\n"
+            "rm short.txt\n"
+            "echo x >\n"
+            "cat missing.txt > tmp.txt\n"
+            "cat tmp.txt\n"
+            "rm tmp.txt\n"
+            "echo fresh >> new.txt\n"
+            "cat new.txt\n"
+            "cat out.txt >> copy.txt\n"
+            "cat copy.txt\n"
+            "rm new.txt\n"
+            "fsck\n"
+            "exit\n"
+        )
+        m = boot(script, max_steps=20_000_000)
+        out = m.output_text()
+        self.assertIsNone(m.fault, msg=out[-1000:])
+        self.assertEqual(m.exit_code, 0)
+        pairs = []
+        for part in out.split("genesis> ")[1:]:
+            cmd, _, body = part.partition("\n")
+            pairs.append((cmd, body))
+
+        def body_of(cmd, occurrence=0):
+            hits = [body for c, body in pairs if c == cmd]
+            self.assertGreater(len(hits), occurrence, msg=f"missing command {cmd!r}")
+            return hits[occurrence]
+
+        self.assertEqual(body_of("which echo"), "echo: shell builtin\n")
+        self.assertEqual(body_of("which which"), "which: shell builtin\n")
+        self.assertEqual(body_of("which nosuch"), "which: not found: nosuch\n")
+        self.assertEqual(body_of("which"), "usage: which <command>\n")
+        self.assertEqual(body_of("echo hello > out.txt"), "")
+        self.assertEqual(body_of("cat out.txt"), "hello\n")
+        self.assertEqual(body_of("echo second line >> out.txt"), "")
+        self.assertEqual(body_of("cat out.txt", 1), "hello\nsecond line\n")
+        self.assertEqual(body_of("cat a.txt > copy.txt"), "")
+        self.assertEqual(body_of("grep beta a.txt > tmp.txt"), "")
+        self.assertEqual(body_of("cat tmp.txt"), "alpha beta\n")
+        self.assertEqual(body_of("head out.txt 1 > tmp.txt"), "")
+        self.assertEqual(body_of("cat tmp.txt", 1), "hello\n")
+        self.assertEqual(body_of("ls > list.txt"), "")
+        self.assertEqual(body_of("echo one > short.txt"), "")
+        self.assertEqual(body_of("echo four >> short.txt"), "")
+        self.assertEqual(body_of("cat short.txt"), "one\nfour\n")
+        self.assertEqual(body_of("echo replaced > short.txt"), "")
+        self.assertEqual(body_of("cat short.txt", 1), "replaced\n")
+        self.assertEqual(body_of("echo x >"), "redirect: missing file name\n")
+        self.assertEqual(body_of("cat missing.txt > tmp.txt"), "")
+        self.assertEqual(body_of("cat tmp.txt", 2), "cat: cannot read file\n")
+        self.assertEqual(body_of("echo fresh >> new.txt"), "")
+        self.assertEqual(body_of("cat new.txt"), "fresh\n")
+        self.assertEqual(body_of("cat out.txt >> copy.txt"), "")
+        self.assertEqual(body_of("cat copy.txt"), "alpha betahello\nsecond line\n")
+        self.assertIn("fsck: clean", body_of("fsck"))
+        fs = extract_fs(bytes(m.disk))
+        self.assertEqual(fs.fsck(quiet=True), 0)
+
+        def read_text(name):
+            ino = fs.dir_find(1, name)
+            self.assertNotEqual(ino, 0, msg=f"missing file {name}")
+            size = fs._read_inode(ino)["size"]
+            words = struct.unpack(f"<{size // 4}I", fs.read_file(name))
+            return "".join(chr(w) for w in words if w != 0)
+
+        self.assertEqual(read_text("out.txt"), "hello\nsecond line\n")
+        self.assertEqual(read_text("copy.txt"), "alpha betahello\nsecond line\n")
+        listing = read_text("list.txt")
+        self.assertIn("ino  kind  size  name", listing)
+        self.assertIn("out.txt", listing)
+
     def test_guest_delete_directory_with_deleted_entries(self):
         disk = bytearray(load_disk())
         fs = extract_fs(bytes(disk))
