@@ -27,7 +27,7 @@ python3 -m genesis boot build/genesis.img
 python3 -m genesis boot build/genesis.img \
   --input "run desktop.gx\nexit\n" --frame build/desktop.png
 
-# 4. Automatisierte Tests (179 Tests; --fast überspringt die langen GUI-Frames)
+# 4. Automatisierte Tests (208 Tests; --fast überspringt die langen GUI-Frames)
 python3 -m genesis test --json build/test_results.json
 
 # 5. Benchmarks (ohne --with-gui schnell; mit GUI inkl. Desktop und 3D-Demo)
@@ -109,7 +109,7 @@ os/                 boot.asm, kernel.gen, proc.gen, fs.gen, shell.gen (laufen au
 apps/               8 native Anwendungen in Genesis
 spec/isa.json       maschinenlesbare ISA-Wahrheitsquelle
 tools/              build.py, mkfs.py, test_runner.py, bench.py
-tests/              179 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
+tests/              208 unittest-Tests (Unit, Integration, Isolation/Syscall/Scheduler/Prioritäten/Zeitlimits/IPC/Signale/Heap-free, Datei-Syscalls, Fuzzing, IR-Differential/O3, Boot, GUI, CLI, Runner)
 build/              erzeugte Artefakte: genesis.img, kernel.gex, apps/*.gx, PNGs, JSON-Berichte
 ```
 

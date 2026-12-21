@@ -1,50 +1,50 @@
 {
   "project": "GENESIS",
-  "timestamp_utc": "2026-12-21T08:25:40.526840+00:00",
+  "timestamp_utc": "2026-12-21T08:41:03.494659+00:00",
   "fast_mode": false,
-  "total": 207,
-  "passed": 207,
+  "total": 208,
+  "passed": 208,
   "failed": 0,
   "errors": 0,
   "skipped": 0,
   "expected_failures": 0,
-  "duration_seconds": 107.271,
+  "duration_seconds": 105.199,
   "all_passed": true,
   "tests": [
     {
       "name": "test_boot.TestBootIntegration.test_3d_shapes_demo_renders_frames",
       "status": "passed",
-      "duration_s": 30.4338,
+      "duration_s": 29.6232,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_boot_output_and_cycles_stay_deterministic",
       "status": "passed",
-      "duration_s": 1.4684,
+      "duration_s": 1.4391,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_boot_shell_commands_persistence_and_fsck",
       "status": "passed",
-      "duration_s": 2.3621,
+      "duration_s": 2.3038,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_boot_snapshot_resume_matches_uninterrupted_run",
       "status": "passed",
-      "duration_s": 1.1114,
+      "duration_s": 1.0896,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_bootloader_rejects_bad_magic",
       "status": "passed",
-      "duration_s": 0.0056,
+      "duration_s": 0.0055,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_bootloader_rejects_corrupt_kernel_payload",
       "status": "passed",
-      "duration_s": 0.5236,
+      "duration_s": 0.5199,
       "detail": ""
     },
     {
@@ -56,163 +56,163 @@
     {
       "name": "test_boot.TestBootIntegration.test_desktop_gui_renders_native_framebuffer",
       "status": "passed",
-      "duration_s": 14.7551,
+      "duration_s": 14.67,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_guest_delete_directory_with_deleted_entries",
       "status": "passed",
-      "duration_s": 0.845,
+      "duration_s": 0.8249,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_heap_coalesce_split_calloc_stats",
       "status": "passed",
-      "duration_s": 1.2477,
+      "duration_s": 1.205,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_host_loaded_app_entry_returns_via_trampoline",
       "status": "passed",
-      "duration_s": 0.0256,
+      "duration_s": 0.0255,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_kernel_enters_recovery_mode_on_bad_filesystem",
       "status": "passed",
-      "duration_s": 0.5876,
+      "duration_s": 0.5808,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_native_app_suite",
       "status": "passed",
-      "duration_s": 4.0936,
+      "duration_s": 3.9936,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_process_table_limits_seven_user_slots",
       "status": "passed",
-      "duration_s": 1.3587,
+      "duration_s": 1.3202,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_round_robin_timer_preemption_and_process_table",
       "status": "passed",
-      "duration_s": 1.3375,
+      "duration_s": 1.3057,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_scheduler_priorities_time_limits_and_mailbox_ipc",
       "status": "passed",
-      "duration_s": 3.5881,
+      "duration_s": 3.5156,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_copy_move_touch_and_multicat",
       "status": "passed",
-      "duration_s": 1.527,
+      "duration_s": 1.4787,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_df_blocks_and_recovery_error",
       "status": "passed",
-      "duration_s": 1.9778,
+      "duration_s": 1.9437,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_nested_paths_and_dotdot",
       "status": "passed",
-      "duration_s": 1.8215,
+      "duration_s": 1.8144,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_pipes",
       "status": "passed",
-      "duration_s": 1.5943,
+      "duration_s": 1.5651,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_seq_printf_and_source",
       "status": "passed",
-      "duration_s": 2.6141,
+      "duration_s": 2.5761,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_seq_printf_source_edges",
       "status": "passed",
-      "duration_s": 0.9996,
+      "duration_s": 0.973,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_sort_and_uniq",
       "status": "passed",
-      "duration_s": 1.3824,
+      "duration_s": 1.3595,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_source_rejects_oversized_script",
       "status": "passed",
-      "duration_s": 0.7268,
+      "duration_s": 0.7146,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_variables_and_aliases",
       "status": "passed",
-      "duration_s": 1.2636,
+      "duration_s": 1.2236,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_which_and_redirection",
       "status": "passed",
-      "duration_s": 1.5981,
+      "duration_s": 1.5796,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_shell_which_kinds_rmdir_and_rename",
       "status": "passed",
-      "duration_s": 1.4964,
+      "duration_s": 1.447,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_signals_blocking_ipc_and_heap_free",
       "status": "passed",
-      "duration_s": 3.1966,
+      "duration_s": 3.1263,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_slot_reuse_zeroes_previous_process_memory",
       "status": "passed",
-      "duration_s": 1.2695,
+      "duration_s": 1.2502,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_sys_getppid_time_clock_and_sleep",
       "status": "passed",
-      "duration_s": 1.5408,
+      "duration_s": 1.5339,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_user_file_syscalls_heap_and_error_codes",
       "status": "passed",
-      "duration_s": 1.9455,
+      "duration_s": 1.9259,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_user_isolation_fault_recovery_and_syscall_abi",
       "status": "passed",
-      "duration_s": 2.5917,
+      "duration_s": 2.5731,
       "detail": ""
     },
     {
       "name": "test_boot.TestBootIntegration.test_user_yield_scheduling_and_per_pid_wait",
       "status": "passed",
-      "duration_s": 0.8003,
+      "duration_s": 0.7886,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_asm_link_disasm_flow",
       "status": "passed",
-      "duration_s": 0.1846,
+      "duration_s": 0.1782,
       "detail": ""
     },
     {
@@ -224,55 +224,55 @@
     {
       "name": "test_cli.TestCLI.test_cli_misc_outputs_and_test_flags",
       "status": "passed",
-      "duration_s": 0.5068,
+      "duration_s": 0.4849,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_compile_backend_option_and_link_error",
       "status": "passed",
-      "duration_s": 0.2287,
+      "duration_s": 0.2174,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_compile_run_and_errors",
       "status": "passed",
-      "duration_s": 0.2828,
+      "duration_s": 0.2692,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_debugger_and_profile_cli",
       "status": "passed",
-      "duration_s": 0.144,
+      "duration_s": 0.1384,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_fsck_cli_on_boot_image",
       "status": "passed",
-      "duration_s": 0.0445,
+      "duration_s": 0.0443,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_info_gfs_images_and_unknown_format",
       "status": "passed",
-      "duration_s": 0.3068,
+      "duration_s": 0.3009,
       "detail": ""
     },
     {
       "name": "test_cli.TestCLI.test_version_and_isa_doc",
       "status": "passed",
-      "duration_s": 0.0859,
+      "duration_s": 0.0852,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_add_wraps_32bit",
       "status": "passed",
-      "duration_s": 0.0057,
+      "duration_s": 0.0058,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_alu_ops",
       "status": "passed",
-      "duration_s": 0.0056,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
@@ -284,49 +284,49 @@
     {
       "name": "test_cpu.TestAluAndRegisters.test_immediates_sign_and_zero_extension",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0055,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_read_pc_register",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_shifts_and_masking",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_signed_and_unsigned_compare",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_signed_division_int_min_by_minus_one",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_signed_division_truncates_toward_zero",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_sub_wraps_32bit",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestAluAndRegisters.test_unsigned_division_and_mod",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
@@ -338,43 +338,43 @@
     {
       "name": "test_cpu.TestControlFlow.test_all_branch_conditions",
       "status": "passed",
-      "duration_s": 0.0056,
+      "duration_s": 0.0055,
       "detail": ""
     },
     {
       "name": "test_cpu.TestControlFlow.test_halt_and_mmio_halt",
       "status": "passed",
-      "duration_s": 0.0108,
+      "duration_s": 0.0109,
       "detail": ""
     },
     {
       "name": "test_cpu.TestControlFlow.test_loop_sum_and_jal_jalr",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0057,
       "detail": ""
     },
     {
       "name": "test_cpu.TestControlFlow.test_push_pop_helpers",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestDecodeCacheAndTracing.test_guest_self_modifying_sw_and_sb_invalidate_cache",
       "status": "passed",
-      "duration_s": 0.0109,
+      "duration_s": 0.0107,
       "detail": ""
     },
     {
       "name": "test_cpu.TestDecodeCacheAndTracing.test_host_writes_direct_ram_and_restore_invalidate_cache",
       "status": "passed",
-      "duration_s": 0.0058,
+      "duration_s": 0.0056,
       "detail": ""
     },
     {
       "name": "test_cpu.TestDecodeCacheAndTracing.test_tracing_logs_cached_instructions_on_every_step",
       "status": "passed",
-      "duration_s": 0.0056,
+      "duration_s": 0.0055,
       "detail": ""
     },
     {
@@ -392,19 +392,19 @@
     {
       "name": "test_cpu.TestDevicesAndDeterminism.test_deterministic_timer_and_random",
       "status": "passed",
-      "duration_s": 0.0107,
+      "duration_s": 0.0106,
       "detail": ""
     },
     {
       "name": "test_cpu.TestDevicesAndDeterminism.test_framebuffer_mmio_and_flush",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0052,
       "detail": ""
     },
     {
       "name": "test_cpu.TestDevicesAndDeterminism.test_full_snapshot_restore_reproducible",
       "status": "passed",
-      "duration_s": 0.0119,
+      "duration_s": 0.0118,
       "detail": ""
     },
     {
@@ -416,91 +416,91 @@
     {
       "name": "test_cpu.TestMemory.test_halfword_alignment_traps",
       "status": "passed",
-      "duration_s": 0.0108,
+      "duration_s": 0.0105,
       "detail": ""
     },
     {
       "name": "test_cpu.TestMemory.test_load_store_sizes_and_endianness",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestMemory.test_store_fault_cause",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestMemory.test_unmapped_access_faults",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0052,
       "detail": ""
     },
     {
       "name": "test_cpu.TestMemory.test_word_alignment_traps",
       "status": "passed",
-      "duration_s": 0.0108,
+      "duration_s": 0.0106,
       "detail": ""
     },
     {
       "name": "test_cpu.TestMemory.test_zero_page_and_stack_memory",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestStackAndAtomics.test_amo_operations",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestStackAndAtomics.test_lr_sc_success_and_failure",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_breakpoint_exception",
       "status": "passed",
-      "duration_s": 0.0052,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_csr_read_write_and_cycle",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_division_by_zero_traps",
       "status": "passed",
-      "duration_s": 0.0107,
+      "duration_s": 0.0106,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_illegal_instruction",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0052,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_pc_misalignment_and_fetch_fault",
       "status": "passed",
-      "duration_s": 0.0105,
+      "duration_s": 0.0109,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_syscall_exception",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0051,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_trap_handler_and_iret",
       "status": "passed",
-      "duration_s": 0.0056,
+      "duration_s": 0.0057,
       "detail": ""
     },
     {
@@ -518,49 +518,49 @@
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_user_mode_ram_access_allowed",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_cpu.TestTrapsAndPrivilege.test_wfi_fence_and_fence_i_are_noops",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0052,
       "detail": ""
     },
     {
       "name": "test_cpu.TestUserModeContextAndTimer.test_context_save_restore_and_kernel_stack",
       "status": "passed",
-      "duration_s": 0.0056,
+      "duration_s": 0.0055,
       "detail": ""
     },
     {
       "name": "test_cpu.TestUserModeContextAndTimer.test_timer_compare_uses_timer_clock_in_non_deterministic_mode",
       "status": "passed",
-      "duration_s": 0.0306,
+      "duration_s": 0.0305,
       "detail": ""
     },
     {
       "name": "test_cpu.TestUserModeContextAndTimer.test_timer_interrupt_requires_enable_and_compare",
       "status": "passed",
-      "duration_s": 0.0164,
+      "duration_s": 0.0168,
       "detail": ""
     },
     {
       "name": "test_cpu.TestUserModeContextAndTimer.test_timer_paths_deterministic_and_wall_clock_match",
       "status": "passed",
-      "duration_s": 0.011,
+      "duration_s": 0.0109,
       "detail": ""
     },
     {
       "name": "test_cpu.TestUserModeContextAndTimer.test_user_csr_and_privileged_instruction_rules",
       "status": "passed",
-      "duration_s": 0.1146,
+      "duration_s": 0.1144,
       "detail": ""
     },
     {
       "name": "test_cpu.TestUserModeContextAndTimer.test_user_window_translation_and_boundaries",
       "status": "passed",
-      "duration_s": 0.0328,
+      "duration_s": 0.0326,
       "detail": ""
     },
     {
@@ -572,37 +572,37 @@
     {
       "name": "test_debug.TestDebugger.test_debugger_breakpoint_and_resume_match_machine_state",
       "status": "passed",
-      "duration_s": 0.0168,
+      "duration_s": 0.0166,
       "detail": ""
     },
     {
       "name": "test_debug.TestDebugger.test_debugger_step_matches_machine_step_with_tracing",
       "status": "passed",
-      "duration_s": 0.0209,
+      "duration_s": 0.0207,
       "detail": ""
     },
     {
       "name": "test_debug.TestDebugger.test_memory_disassembly_stack_and_state",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
       "name": "test_debug.TestDebugger.test_profile_opcode_histogram",
       "status": "passed",
-      "duration_s": 0.0161,
+      "duration_s": 0.016,
       "detail": ""
     },
     {
       "name": "test_debug.TestDebugger.test_watchpoint_detects_memory_write",
       "status": "passed",
-      "duration_s": 0.0055,
+      "duration_s": 0.0056,
       "detail": ""
     },
     {
       "name": "test_fs.TestGFSCorruptionAndTools.test_bad_root_kind_detected",
       "status": "passed",
-      "duration_s": 0.0004,
+      "duration_s": 0.0003,
       "detail": ""
     },
     {
@@ -704,7 +704,7 @@
     {
       "name": "test_fs.TestGFSImage.test_full_disk_reports_error_without_corruption",
       "status": "passed",
-      "duration_s": 0.0017,
+      "duration_s": 0.0016,
       "detail": ""
     },
     {
@@ -722,19 +722,19 @@
     {
       "name": "test_fs.TestGFSImage.test_root_directory_grows_contiguously",
       "status": "passed",
-      "duration_s": 0.0003,
+      "duration_s": 0.0004,
       "detail": ""
     },
     {
       "name": "test_isa.TestEncodingRoundtrip.test_all_branch_instructions_roundtrip",
       "status": "passed",
-      "duration_s": 0.0001,
+      "duration_s": 0.0002,
       "detail": ""
     },
     {
       "name": "test_isa.TestEncodingRoundtrip.test_all_i_format_instructions_roundtrip",
       "status": "passed",
-      "duration_s": 0.0006,
+      "duration_s": 0.0005,
       "detail": ""
     },
     {
@@ -782,7 +782,7 @@
     {
       "name": "test_isa.TestIsaSpec.test_all_instruction_categories_present",
       "status": "passed",
-      "duration_s": 0.0,
+      "duration_s": 0.0001,
       "detail": ""
     },
     {
@@ -836,13 +836,13 @@
     {
       "name": "test_lang.TestCompilerFuzz.test_mutated_sources_raise_only_compile_errors",
       "status": "passed",
-      "duration_s": 0.6263,
+      "duration_s": 0.6234,
       "detail": ""
     },
     {
       "name": "test_lang.TestCompilerFuzz.test_random_token_soup",
       "status": "passed",
-      "duration_s": 0.0038,
+      "duration_s": 0.0039,
       "detail": ""
     },
     {
@@ -866,13 +866,13 @@
     {
       "name": "test_lang.TestDiagnostics.test_array_whole_assignment_rejected",
       "status": "passed",
-      "duration_s": 0.0002,
+      "duration_s": 0.0001,
       "detail": ""
     },
     {
       "name": "test_lang.TestDiagnostics.test_diagnostic_cases",
       "status": "passed",
-      "duration_s": 0.001,
+      "duration_s": 0.0011,
       "detail": ""
     },
     {
@@ -902,13 +902,13 @@
     {
       "name": "test_lang.TestIRBackend.test_backend_selection_and_stats",
       "status": "passed",
-      "duration_s": 0.0371,
+      "duration_s": 0.0362,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_call_clobber_forces_spill",
       "status": "passed",
-      "duration_s": 0.0173,
+      "duration_s": 0.017,
       "detail": ""
     },
     {
@@ -920,61 +920,61 @@
     {
       "name": "test_lang.TestIRBackend.test_compound_assignment_operators",
       "status": "passed",
-      "duration_s": 0.0576,
+      "duration_s": 0.0564,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_differential_apps_fib_and_sort",
       "status": "passed",
-      "duration_s": 0.4043,
+      "duration_s": 0.3994,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_differential_fixed_feature_sources",
       "status": "passed",
-      "duration_s": 0.2746,
+      "duration_s": 0.2709,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_differential_generated_programs",
       "status": "passed",
-      "duration_s": 0.5528,
+      "duration_s": 0.5434,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_differential_traps",
       "status": "passed",
-      "duration_s": 0.0566,
+      "duration_s": 0.0556,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_ir_kernel_boots_and_calls_app_via_call_ptr",
       "status": "passed",
-      "duration_s": 5.6696,
+      "duration_s": 5.6318,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_ir_o3_differential_app_calc",
       "status": "passed",
-      "duration_s": 0.1155,
+      "duration_s": 0.1149,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_ir_o3_differential_apps_fib_and_sort",
       "status": "passed",
-      "duration_s": 0.1587,
+      "duration_s": 0.1571,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_ir_o3_differential_fixed_and_generated",
       "status": "passed",
-      "duration_s": 1.0742,
+      "duration_s": 1.0617,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_ir_o3_snapshot_resume_matches",
       "status": "passed",
-      "duration_s": 0.0125,
+      "duration_s": 0.0124,
       "detail": ""
     },
     {
@@ -986,13 +986,13 @@
     {
       "name": "test_lang.TestIRBackend.test_ir_optimizer_global_propagation_and_bounds",
       "status": "passed",
-      "duration_s": 0.0002,
+      "duration_s": 0.0001,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_ir_optimizer_inlines_pure_leaf_only",
       "status": "passed",
-      "duration_s": 0.0191,
+      "duration_s": 0.019,
       "detail": ""
     },
     {
@@ -1010,31 +1010,31 @@
     {
       "name": "test_lang.TestIRBackend.test_ir_optimizer_passes",
       "status": "passed",
-      "duration_s": 0.006,
+      "duration_s": 0.0058,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_register_pressure_spills",
       "status": "passed",
-      "duration_s": 0.0142,
+      "duration_s": 0.0139,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_stdlib_extended_helpers",
       "status": "passed",
-      "duration_s": 0.1096,
+      "duration_s": 0.1078,
       "detail": ""
     },
     {
       "name": "test_lang.TestIRBackend.test_system_builtins_across_backends",
       "status": "passed",
-      "duration_s": 0.0355,
+      "duration_s": 0.035,
       "detail": ""
     },
     {
       "name": "test_lang.TestLanguageExecution.test_arithmetic_precedence_and_folding",
       "status": "passed",
-      "duration_s": 0.006,
+      "duration_s": 0.0059,
       "detail": ""
     },
     {
@@ -1052,13 +1052,13 @@
     {
       "name": "test_lang.TestLanguageExecution.test_globals_local_arrays_and_compound_assignment",
       "status": "passed",
-      "duration_s": 0.0076,
+      "duration_s": 0.0075,
       "detail": ""
     },
     {
       "name": "test_lang.TestLanguageExecution.test_local_array_zero_initialization",
       "status": "passed",
-      "duration_s": 0.0063,
+      "duration_s": 0.0062,
       "detail": ""
     },
     {
@@ -1070,19 +1070,19 @@
     {
       "name": "test_lang.TestLanguageExecution.test_out_of_bounds_index_traps",
       "status": "passed",
-      "duration_s": 0.0114,
+      "duration_s": 0.0115,
       "detail": ""
     },
     {
       "name": "test_lang.TestLanguageExecution.test_pointer_and_raw_memory_builtins",
       "status": "passed",
-      "duration_s": 0.0168,
+      "duration_s": 0.0167,
       "detail": ""
     },
     {
       "name": "test_lang.TestLanguageExecution.test_recursion_and_eight_argument_abi",
       "status": "passed",
-      "duration_s": 0.0069,
+      "duration_s": 0.007,
       "detail": ""
     },
     {
@@ -1094,19 +1094,19 @@
     {
       "name": "test_lang.TestLanguageExecution.test_standard_library_collections_sort_search_strings",
       "status": "passed",
-      "duration_s": 0.0309,
+      "duration_s": 0.0307,
       "detail": ""
     },
     {
       "name": "test_lang.TestLanguageExecution.test_std_use_twice_is_idempotent",
       "status": "passed",
-      "duration_s": 0.016,
+      "duration_s": 0.0158,
       "detail": ""
     },
     {
       "name": "test_lang.TestOptimizer.test_constant_fold_avoids_division_by_zero_at_runtime",
       "status": "passed",
-      "duration_s": 0.0057,
+      "duration_s": 0.0058,
       "detail": ""
     },
     {
@@ -1118,13 +1118,19 @@
     {
       "name": "test_lang.TestOptimizer.test_optimized_and_unoptimized_std_program_equivalent",
       "status": "passed",
-      "duration_s": 0.0364,
+      "duration_s": 0.036,
+      "detail": ""
+    },
+    {
+      "name": "test_runner.TestTestRunner.test_documented_test_counts_match_discovered_suite",
+      "status": "passed",
+      "duration_s": 0.0032,
       "detail": ""
     },
     {
       "name": "test_runner.TestTestRunner.test_list_discovers_without_running",
       "status": "passed",
-      "duration_s": 0.0009,
+      "duration_s": 0.0007,
       "detail": ""
     },
     {
@@ -1142,19 +1148,19 @@
     {
       "name": "test_toolchain.TestAssembler.test_branch_target_must_be_aligned",
       "status": "passed",
-      "duration_s": 0.0,
+      "duration_s": 0.0001,
       "detail": ""
     },
     {
       "name": "test_toolchain.TestAssembler.test_directives_data_and_comments",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0052,
       "detail": ""
     },
     {
       "name": "test_toolchain.TestAssembler.test_jalr_forms_and_pseudo_ops",
       "status": "passed",
-      "duration_s": 0.0054,
+      "duration_s": 0.0053,
       "detail": ""
     },
     {
@@ -1166,7 +1172,7 @@
     {
       "name": "test_toolchain.TestAssembler.test_macros_and_shared_macro_definition",
       "status": "passed",
-      "duration_s": 0.0053,
+      "duration_s": 0.0054,
       "detail": ""
     },
     {
