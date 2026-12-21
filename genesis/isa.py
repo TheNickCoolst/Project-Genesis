@@ -213,6 +213,7 @@ def encode(mnemonic: str, rd: int = 0, rs1: int = 0, rs2: int = 0,
     return _enc_i(op, rd, rs1, imm)
 
 
+@lru_cache(maxsize=16384)
 def decode(word: int) -> Decoded:
     """Decode a 32-bit word.  Raises ValueError for unknown opcodes."""
     word &= 0xFFFFFFFF
@@ -245,6 +246,16 @@ def decode(word: int) -> Decoded:
     else:
         imm = s16(imm16)
     return Decoded(spec.mnemonic, op, rd_field, rs1_field, None, imm, word, "I")
+
+
+@lru_cache(maxsize=16384)
+def decode_profile_info(word: int) -> tuple[str, str]:
+    """Cached (mnemonic, category) lookup for debugger/profiler hot paths."""
+    try:
+        decoded = decode(word)
+        return decoded.mnemonic, instructions()[decoded.mnemonic].category
+    except Exception:
+        return "illegal", "illegal"
 
 
 def validate_spec() -> list[str]:

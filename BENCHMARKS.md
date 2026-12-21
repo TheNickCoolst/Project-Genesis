@@ -2,11 +2,16 @@
 
 Es gibt fünf Messstände:
 
-- **21.12.2026 (aktueller Quellstand, CPU-Interpreter-Hot-Path):** Vorher/Nachher
+- **21.12.2026 (aktueller Quellstand, Debugger-/Profiler-Decode-Cache):**
+  Vorher/Nachher auf demselben Image (SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`), Dateien
+  `build/benchmarks_before_debug.json` und `build/benchmarks_after_debug.json`;
+  205/205 Tests grün in 143,9 s. Werte in Abschnitt 12; die Abschnitte 1–11 bleiben
+  die datierten Vergleichsmessungen.
+- **21.12.2026 (vorheriger Stand, CPU-Interpreter-Hot-Path):** Vorher/Nachher
   auf demselben Image (SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`),
   Dateien `build/benchmarks_before.json` und `build/benchmarks_after.json`;
-  203/203 Tests grün in 144,2 s. Werte in Abschnitt 11; die Abschnitte 1–10 bleiben
-  die datierten Vergleichsmessungen vom 18.–20.12.2026.
+  203/203 Tests grün in 144,2 s. Werte in Abschnitt 11.
 - **20.12.2026 (historisch, nicht neu gemessen):** nach Signalen/Kill,
   IPC-Warteschlangen mit blockierendem `RECV_WAIT` und Heap-`free`; Image-SHA256
   `03bdee9f84519770e595dbf3a3388e8f221301f789115bae89cd948d5a73049d`, Kernel
@@ -307,3 +312,35 @@ Host-Last; Zyklen, Instruktionen und Gast-Ausgaben sind deterministisch und iden
   Image-SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
   Der Debugger/Profiler ruft zusätzlich pro Schritt `isa.decode()` auf und profitiert
   deshalb weniger (+29,2 %).
+
+## 12. Debugger-/Profiler-Decode-Cache (Messstand 21.12.2026)
+
+Methode: `python3 -m tools.bench --json build/benchmarks_before_debug.json` vor und
+`python3 -m tools.bench --json build/benchmarks_after_debug.json` nach der Änderung,
+gleicher Host, gleiches Python 3.13, gleiches O1-Image (SHA256 `c11880e7…af32`).
+Gemessen wird `fib.gx` (46.078 Schritte) über `tools/bench.py::bench_debug`.
+
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Debugger-Profil `fib.gx`, Wandzeit | 0,0803 s | **0,0502 s** | −37,5 % |
+| Debugger-Profil `fib.gx`, Durchsatz | 0,574 Mio. Schritte/s | **0,917 Mio. Schritte/s** | +59,8 % (1,60×) |
+| Schritte / Exit / Top-Opcodes | 46.078 / 25 / `addi,lw,sw,movi` | identisch | unverändert |
+| CPU-Interpretation (best) | 1,850 Mio. Instr./s | 1,872 Mio. Instr./s | Host-Rauschen, Kern unverändert |
+| Volle Testsuite | 203/203 in 144,2 s | **205/205 in 143,9 s** | 2 mehr Tests, gleiche Laufzeit |
+
+- Ursache des Gewinns: `isa.decode()` ist jetzt mit `lru_cache(maxsize=16384)` gecacht;
+  `isa.decode_profile_info()` liefert `(mnemonic, category)` ebenfalls gecacht, und
+  `profile_executable()` nutzt diesen Pfad statt Decode + `instructions()` pro Schritt.
+  `Debugger.step()` verwendet einen Disassembler-Cache je `(word, pc)` (maximal 4096
+  Einträge, danach geleert).
+- Semantik: Der Cache ist an das Rohwort (und beim Disassembler an den PC) gebunden;
+  selbstmodifizierter Code und Code an anderer Adresse werden neu dekodiert. Tracing
+  (`trace_log`/`_trace_echo`), Breakpoints, Watchpoints, History-Texte, CPU-Zyklen,
+  Scheduler-Zähler und Boot-Ausgaben bleiben unverändert.
+- Neue/erweiterte Tests in `tests/test_debug.py`: Single-Step-State-Vergleich
+  Debugger gegen direktes `Machine.step()` inklusive identischem `trace_log`,
+  Breakpoint/Resume/Remove-Vergleich, Profil-Histogramm gegen ungecachte manuelle
+  Zählung. Gesamt 205/205 grün in 143,9 s (Testausführung 140,6 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+  Quellen: `build/benchmarks_before_debug.json`, `build/benchmarks_after_debug.json`.

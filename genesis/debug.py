@@ -37,6 +37,10 @@ class Debugger:
         self.history: deque[HistoryEntry] = deque(maxlen=2000)
         self.steps = 0
         self.stop: DebugStop | None = None
+        # Decode/disassembly cache keyed by (word, pc): self-modifying code and
+        # code at another address are re-decoded automatically; history and
+        # trace output stay identical.
+        self._disasm_cache: dict[tuple[int, int], str] = {}
 
     # ---- breakpoints and watchpoints ---------------------------------
     def add_breakpoint(self, addr: int) -> None:
@@ -146,7 +150,13 @@ class Debugger:
         m = self.m
         pc = m.pc
         word = m.read_u32(pc) if 0 <= pc <= m.ram_size - 4 else 0
-        text = disassemble_word(word, pc)
+        key = (word, pc)
+        text = self._disasm_cache.get(key)
+        if text is None:
+            text = disassemble_word(word, pc)
+            if len(self._disasm_cache) >= 4096:
+                self._disasm_cache.clear()
+            self._disasm_cache[key] = text
         m.step()
         self.steps += 1
         entry = HistoryEntry(self.steps, pc, word, text, tuple(m.regs))
@@ -198,13 +208,7 @@ def profile_executable(data: bytes, max_steps: int = 5_000_000,
             m.step()
             break
         word = m.read_u32(pc)
-        try:
-            decoded = isa.decode(word)
-            name = decoded.mnemonic
-            cat = isa.instructions()[name].category
-        except Exception:
-            name = "illegal"
-            cat = "illegal"
+        name, cat = isa.decode_profile_info(word)
         counts[name] += 1
         directions[cat] += 1
         m.step()
