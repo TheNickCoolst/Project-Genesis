@@ -403,3 +403,57 @@ nicht geändert.
 - Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
   `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
   Quellen: `build/benchmarks_before_boot.json`, `build/benchmarks_after_boot.json`.
+
+## 14. Enge Kernel-Schleife in `Machine.run` (Messstand 21.12.2026)
+
+### cProfile-Befund nach PR #23 (vor der Änderung, `exit\n`, 1.905.910 Schritte)
+
+Aufruf wie in Abschnitt 13. Profilierte Gesamtzeit 1,490 s (Wandzeit `tools.bench`
+0,94 s).
+
+| Funktion | tottime | Anteil |
+|---|---:|---:|
+| `Machine.step` | 0,999 s | 67,0 % |
+| `Machine.run` | 0,256 s | 17,2 % |
+| `_struct.unpack_from` | 0,104 s | 7,0 % |
+| `dict.get` | 0,101 s | 6,8 % |
+| `Machine._execute` | 0,003 s | 0,2 % |
+
+Der Boot läuft zu 92,8 % in sechs Opcodes: `addi` 28,3 %, `jal` 13,1 %,
+`beq` 12,9 %, `xor` 12,9 %, `mul` 12,8 %, `lbu` 12,8 %. Pro Instruktion blieben
+vor allem der Python-Aufruf `step()`, die Loop-Prüfungen in `run()` und
+Attributzugriffe.
+
+### Änderung: nur `Machine.run()`
+
+`run()` führt den Kernel-Fast-Path jetzt in einer engen Schleife mit lokalen
+Bindungen für RAM, Cache, Register, PC, Zyklen und `retired` aus. `step()` wird nur
+noch für Slow-Paths aufgerufen (User-Mode, nicht ausgerichteter PC, Timer/IRQ,
+MMIO/Framebuffer, Traps, unbekannte Opcodes, Trace sowie `stop_on_input_empty`).
+Vor jedem `step()`-Aufruf wird der lokale Zustand zurückgeschrieben, danach neu
+geladen. `Machine.step()`, `_execute()`, `Debugger` und `isa` wurden nicht geändert.
+
+### Messung (`python3 -m tools.bench`, gleiches O1-Image `c11880e7…af32`)
+
+| Metrik | Vorher | Nachher | Änderung |
+|---|---:|---:|---:|
+| Boot bis Shell-`exit` | 0,942 s / 2,02 M Zyklen/s | **0,671 s / 2,84 M Zyklen/s** | −28,8 % (1,40×) |
+| Boot + `run fib.gx` | 1,263 s / 1,89 M Zyklen/s | **0,905 s / 2,64 M Zyklen/s** | −28,3 % (1,40×) |
+| Scheduler 2× `fib.gx`, Median | 1,588 s | **1,199 s** | −24,5 % (1,33×) |
+| CPU-Interpretation (best) | 1,885 Mio. Instr./s | **2,606 Mio. Instr./s** | +38,3 % |
+| Debugger-Profil `fib.gx` | 0,905 Mio. Schritte/s | **0,939 Mio. Schritte/s** | +3,8 % |
+| cProfile gesamt (Boot) | 1,490 s | **1,010 s** | −32,2 % |
+
+- Determinismus unverändert: Boot-Zyklen 1.905.910 / `retired` identisch; Boot+fib
+  Zyklen 2.385.768; Ausgabelängen 596 / 833 Byte und SHA256
+  `2e556495…8a34` bzw. `609d2b8b…8bcb` identisch; Exit-Code 0. Scheduler: 2 Programme,
+  103 Context-Switches, 100 Timer-IRQs, 1 Yield, 28.764 Zyklen/Switch. CPU-Benchmark:
+  400.004 Schritte, 1 Zyklus/Instruktion.
+- cProfile nach der Änderung: `run` 0,796 s, `unpack_from` 0,099 s, `dict.get`
+  0,094 s, `step` nur noch 4.428 Aufrufe statt 1.905.910; `_execute` 3.162 Aufrufe.
+- Regressionstest `test_boot_output_and_cycles_stay_deterministic` prüft Zyklen,
+  `retired`, Exit, Ausgabelänge und SHA256 für beide Boot-Skripte.
+- Volle Suite: 206/206 grün in 123,1 s (Testausführung 119,6 s).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+  Quellen: `build/benchmarks_before_profile2.json`, `build/benchmarks_after_runloop.json`.

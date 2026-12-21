@@ -1406,13 +1406,229 @@ class Machine:
         """Run until halt/fault or step budget is reached."""
         steps = 0
         step = self.step
-        while steps < max_steps and not self.halted:
-            pc = self.pc
-            step()
-            steps += 1
-            if stop_on_input_empty and self.waiting_for_input:
-                self.stop_reason = StopReason("waiting_input", "waiting for console input", pc)
-                return self.stop_reason
+        if stop_on_input_empty or self.trace:
+            while steps < max_steps and not self.halted:
+                pc = self.pc
+                step()
+                steps += 1
+                if stop_on_input_empty and self.waiting_for_input:
+                    self.stop_reason = StopReason("waiting_input", "waiting for console input", pc)
+                    return self.stop_reason
+        else:
+            # Tight kernel loop: keeps the hot machine state in locals and
+            # only calls step() for slow paths (user mode, traps, MMIO, timer,
+            # unknown opcodes).  Semantics, cycles and retired counts match
+            # step() exactly.
+            ram = self.ram
+            ram_size = self.ram_size
+            icache = self._icode
+            csr = self.csr
+            regs = self.regs
+            regs[0] = 0
+            pc = self.pc & MASK32
+            cycles = self.cycles
+            retired = self.retired
+            unpack_from = _unpack_from
+            pack_into = _pack_into
+            status = csr[CSR_STATUS]
+            timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+            halted = self.halted
+            while steps < max_steps and not halted:
+                if (status & 1) or (pc & 3) or pc + 4 > ram_size:
+                    self.pc = pc
+                    self.cycles = cycles
+                    self.retired = retired
+                    step()
+                    steps += 1
+                    if self.halted:
+                        pc = self.pc & MASK32
+                        cycles = self.cycles
+                        retired = self.retired
+                        break
+                    ram = self.ram
+                    ram_size = self.ram_size
+                    icache = self._icode
+                    csr = self.csr
+                    regs = self.regs
+                    pc = self.pc & MASK32
+                    cycles = self.cycles
+                    retired = self.retired
+                    status = csr[CSR_STATUS]
+                    timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+                    continue
+                if timer_check:
+                    self.cycles = cycles
+                    if self._timer_pending():
+                        self.pc = pc
+                        self.cycles = cycles
+                        self.retired = retired
+                        step()
+                        steps += 1
+                        if self.halted:
+                            pc = self.pc & MASK32
+                            cycles = self.cycles
+                            retired = self.retired
+                            break
+                        ram = self.ram
+                        ram_size = self.ram_size
+                        icache = self._icode
+                        csr = self.csr
+                        regs = self.regs
+                        pc = self.pc & MASK32
+                        cycles = self.cycles
+                        retired = self.retired
+                        status = csr[CSR_STATUS]
+                        timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+                        continue
+                if self.waiting_for_input:
+                    self.waiting_for_input = False
+                word = unpack_from("<I", ram, pc)[0]
+                entry = icache.get(pc)
+                if entry is None or entry[0] != word:
+                    op = (word >> 24) & 0xFF
+                    rd = (word >> 20) & 0xF
+                    rs1 = (word >> 16) & 0xF
+                    rs2 = (word >> 12) & 0xF
+                    imm16u = word & 0xFFFF
+                    entry = (word, op, rd, rs1, rs2, isa.s16(imm16u), imm16u,
+                             isa.s20(word & 0xFFFFF))
+                    if len(icache) >= _ICODE_LIMIT:
+                        icache.clear()
+                    icache[pc] = entry
+                _, op, rd, rs1, rs2, imm16, imm16u, imm20 = entry
+                pc4 = (pc + 4) & MASK32
+                next_pc = pc4
+                if op == 0x28:  # addi
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a + imm16) & MASK32
+                elif op == 0x48:  # jal
+                    if rd and rd != 15:
+                        regs[rd] = pc4
+                    next_pc = (pc + imm20 * 4) & MASK32
+                elif op == 0x40:  # beq
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if a == b:
+                        next_pc = (pc + imm16 * 4) & MASK32
+                elif op == 0x19:  # xor
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = a ^ b
+                elif op == 0x12:  # mul
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a * b) & MASK32
+                elif op == 0x22:  # lbu
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    addr = (a + imm16) & MASK32
+                    if addr < ram_size:
+                        if rd and rd != 15:
+                            regs[rd] = ram[addr]
+                    else:
+                        next_pc = -1
+                elif op == 0x20:  # lw
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    addr = (a + imm16) & MASK32
+                    if (addr & 3) == 0 and addr + 4 <= ram_size:
+                        if rd and rd != 15:
+                            regs[rd] = unpack_from("<I", ram, addr)[0]
+                    else:
+                        next_pc = -1
+                elif op == 0x27:  # sw
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    addr = (a + imm16) & MASK32
+                    if (addr & 3) == 0 and addr + 4 <= ram_size:
+                        val = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                        pack_into("<I", ram, addr, val)
+                        if icache:
+                            icache.pop(addr & ~3, None)
+                    else:
+                        next_pc = -1
+                elif op == 0x03:  # movi
+                    if rd and rd != 15:
+                        regs[rd] = imm16 & MASK32
+                elif op == 0x10:  # add
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a + b) & MASK32
+                elif op == 0x04:  # movhi
+                    if rd and rd != 15:
+                        regs[rd] = (imm16u << 16) & MASK32
+                elif op == 0x2B:  # ori
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = a | imm16u
+                elif op == 0x2D:  # shli
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = (a << (imm16u & 31)) & MASK32
+                elif op == 0x44:  # bltu
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if a < b:
+                        next_pc = (pc + imm16 * 4) & MASK32
+                elif op == 0x02:  # mov
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = a
+                elif op == 0x43:  # bge
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    sa = a - 0x100000000 if a & SIGN32 else a
+                    sb = b - 0x100000000 if b & SIGN32 else b
+                    if sa >= sb:
+                        next_pc = (pc + imm16 * 4) & MASK32
+                elif op == 0x1F:  # sltu
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    b = 0 if rs2 == 0 else (pc4 if rs2 == 15 else regs[rs2] & MASK32)
+                    if rd and rd != 15:
+                        regs[rd] = 1 if a < b else 0
+                elif op == 0x49:  # jalr
+                    a = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    target = (a + imm16) & MASK32 & ~3
+                    if rd and rd != 15:
+                        regs[rd] = pc4
+                    next_pc = target
+                elif op == 0x41:  # bne
+                    a = 0 if rd == 0 else (pc4 if rd == 15 else regs[rd] & MASK32)
+                    b = 0 if rs1 == 0 else (pc4 if rs1 == 15 else regs[rs1] & MASK32)
+                    if a != b:
+                        next_pc = (pc + imm16 * 4) & MASK32
+                else:
+                    next_pc = -1
+                if next_pc < 0:
+                    self.pc = pc
+                    self.cycles = cycles
+                    self.retired = retired
+                    step()
+                    steps += 1
+                    if self.halted:
+                        pc = self.pc & MASK32
+                        cycles = self.cycles
+                        retired = self.retired
+                        break
+                    ram = self.ram
+                    ram_size = self.ram_size
+                    icache = self._icode
+                    csr = self.csr
+                    regs = self.regs
+                    pc = self.pc & MASK32
+                    cycles = self.cycles
+                    retired = self.retired
+                    status = csr[CSR_STATUS]
+                    timer_check = bool((status & 2) and csr[CSR_TIMECMP])
+                    continue
+                pc = next_pc
+                cycles += 1
+                retired += 1
+                steps += 1
+            self.pc = pc
+            self.cycles = cycles
+            self.retired = retired
         if self.halted:
             return self.stop_reason
         self.stop_reason = StopReason("limit", f"step limit {max_steps} reached", self.pc)
