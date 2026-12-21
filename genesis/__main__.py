@@ -8,6 +8,7 @@ import sys
 
 from . import __version__, isa
 from .asm import Assembler, AssemblyError, assemble
+from .cli_args import GenesisArgumentParser
 from .cpu import Machine, DEFAULT_LOAD_ADDR, SECTOR_SIZE
 from .debug import Debugger, profile_executable
 from .disasm import disassemble_executable, disassemble_object
@@ -455,7 +456,7 @@ def cmd_mkfs(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
+    p = GenesisArgumentParser(
         prog="genesis",
         description="GENESIS virtual computer ecosystem",
         epilog=(

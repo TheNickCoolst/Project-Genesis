@@ -439,7 +439,8 @@ def extract_fs(disk: bytes) -> GFSImage:
 
 
 def main(argv: list[str] | None = None, prog: str | None = None) -> int:
-    parser = argparse.ArgumentParser(prog=prog, description="GFS1 filesystem tool")
+    from genesis.cli_args import GenesisArgumentParser
+    parser = GenesisArgumentParser(prog=prog, description="GFS1 filesystem tool")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_new = sub.add_parser("new", help="create and format a filesystem image")
     p_new.add_argument("output")

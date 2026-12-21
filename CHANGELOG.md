@@ -1,5 +1,24 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-25: Einheitliche CLI-Fehlermeldungen)
+
+### CLI und Tests
+- Neues Modul `genesis/cli_args.py` mit `GenesisArgumentParser`: Argparse-Fehler
+  drucken jetzt genau eine Zeile `genesis: error: ... (try 'genesis --help')` auf
+  stderr und beenden mit Exit-Code 2. `genesis` und `genesis mkfs` nutzen denselben
+  Parser; Unterparser erben das Verhalten.
+- Zwei neue CLI-Tests: `test_unknown_subcommand_error_is_one_line_with_hint`
+  (`genesis bogus`, `genesis mkfs bogus`) und
+  `test_missing_argument_error_is_one_line_with_hint` (`genesis run`,
+  `genesis mkfs new`).
+- Doku-Zahlen per `tools/sync_doc_counts.py` auf 211 Tests nachgezogen (CLI-Modul
+  10 → 12); `TECHNICAL_DEBT.md` TD-25 aktualisiert (offen nur noch: Beispiele je
+  Unterbefehl).
+- Kein Emulator-/Kernel-Code geändert. Standard-Image unverändert: Kernel 243.448 B,
+  Image-SHA256 `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Volle lokale Suite: **211/211 grün in 107,9 s** (Testausführung 104,7 s);
+  `tools/sync_doc_counts.py` hat die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-20: Doku-Zahlen per Skript synchronisieren)
 
 ### Tools, Tests und Dokumentation
