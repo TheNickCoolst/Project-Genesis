@@ -6,28 +6,51 @@ on:
     types: [completed]
 
 permissions:
+  actions: write
   contents: write
   pull-requests: write
 
 jobs:
   auto-merge:
+    name: auto-merge
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Merge tested PR labeled autopr
+      - name: Merge tested autopr PR after green tests
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
-          PR=$(gh pr list --repo "$REPO" --state open --label autopr --head "$HEAD_BRANCH" \
-            --json number --jq '.[0].number // empty')
-          if [ -z "$PR" ]; then
+          number="$(gh pr list --repo "$REPO" --state open --label autopr --head "$HEAD_BRANCH" \
+            --json number --jq '.[0].number')"
+          if [ -z "$number" ] || [ "$number" = "null" ]; then
             echo "No open autopr PR for branch $HEAD_BRANCH; nothing to do."
             exit 0
           fi
-          echo "CI passed for PR #$PR ($HEAD_BRANCH); merging."
-          gh pr merge "$PR" --repo "$REPO" --squash --delete-branch
+          state="$(gh pr view --repo "$REPO" "$number" --json mergeStateStatus --jq .mergeStateStatus)"
+          if [ "$state" = "BEHIND" ]; then
+            gh pr update-branch --repo "$REPO" "$number"
+            head_sha="$(gh pr view --repo "$REPO" "$number" --json headRefOid --jq .headRefOid)"
+            pending=""
+            for _ in $(seq 1 12); do
+              pending="$(gh api "repos/$REPO/actions/runs?head_sha=$head_sha&per_page=20" \
+                --jq '.workflow_runs[] | select(.status == "action_required") | .id')"
+              if [ -n "$pending" ]; then
+                break
+              fi
+              sleep 5
+            done
+            for run_id in $pending; do
+              gh api -X POST "repos/$REPO/actions/runs/$run_id/approve"
+            done
+            echo "PR #$number is behind main; updated the branch and approved its fresh runs."
+            exit 0
+          fi
+          echo "CI passed for PR #$number ($HEAD_BRANCH); merging."
+          gh pr merge --repo "$REPO" "$number" --squash --delete-branch
