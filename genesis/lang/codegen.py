@@ -123,6 +123,8 @@ class CodeGenerator:
                 self.data.append("  .word " + ", ".join(str(v) for v in init_val))
             elif init_kind == "string":
                 self.data.append(f"  .word {init_val.label}")
+            elif init_kind == "fnptr":
+                self.data.append(f"  .word fn_{init_val}")
             else:
                 self.data.append(f"  .word {int(init_val) & 0xFFFFFFFF}")
 

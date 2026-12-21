@@ -1,5 +1,44 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Dead-Function-Elimination im Compiler)
+
+### Compiler (`genesis/lang/dce.py`, `compiler.py`, `sema.py`, Codegen)
+- **Erreichbarkeitsanalyse nach der Sema:** `eliminate_dead_functions` entfernt
+  nicht erreichbare `FnDecl`s vor der Optimierung und aus `Analysis.functions`.
+  Wurzeln sind `main`, das Entry-Symbol, alle globalen/konstanten Initialisierer
+  und direkte Aufrufe bzw. `fnptr(name)`-Referenzen in erreichbaren Funktionen.
+  So bleiben auch Trap-/Interrupt-Handler und indirekt aufgerufene Funktionen
+  erhalten; tote Rekursionszyklen werden entfernt.
+- **String-Prune:** Nicht mehr referenzierte String-Literale aus entfernten
+  Funktionen verschwinden aus `Analysis.strings` und der Datensektion.
+- **Globale `fnptr`-Initialisierer:** `var handler: ptr = fnptr(target);` ist
+  jetzt als globaler Initialisierer erlaubt (Stack- und IR-Backend) und hält
+  `target` über die globale Wurzel erreichbar.
+- **Tests (`tests/test_lang.py`):** Neue Klasse
+  `TestDeadFunctionElimination` prüft Entfernen unbenutzter `std`-Funktionen,
+  toter Rekursionszyklen und toter String-Literale, Erhalt von `fnptr`-Zielen,
+  Trap-/Interrupt-Handlern und globalen `fnptr`-Initialisierern über alle
+  Backends (opt 1/2/3) sowie Fehlerfälle. IR-Block-/Edge-Schwelle im
+  Differenztest auf >50 gesenkt (nach DCE 68 statt >100).
+
+### Messergebnis mit `tools/build.py --opt 1`
+| Artefakt | Code vorher → nachher | Data vorher → nachher | Bytes vorher → nachher |
+|---|---:|---:|---:|
+| `kernel.gex` | 170.104 → 153.564 | 89.892 → 89.848 | 260.036 → 243.448 |
+| `hello.gx` | 23.316 → 2.316 | 356 → 300 | 23.716 → 2.652 |
+| `calc.gx` | 27.400 → 7.636 | 828 → 772 | 28.268 → 8.452 |
+| `fib.gx` | 24.108 → 3.184 | 288 → 232 | 24.432 → 3.448 |
+| `guess.gx` | 23.864 → 4.756 | 700 → 644 | 24.604 → 5.444 |
+| `sort.gx` | 24.396 → 4.948 | 584 → 572 | 25.016 → 5.564 |
+| `monitor.gx` | 23.972 → 4.068 | 2.272 → 2.228 | 26.288 → 6.340 |
+| `desktop.gx` | 38.868 → 16.160 | 2.560 → 2.460 | 41.472 → 18.652 |
+| `shapes.gx` | 34.624 → 9.464 | 2.268 → 2.168 | 36.924 → 11.672 |
+
+Kernel: **-16.588 B** (Code -16.540, Daten -44); Payload 243.416 B,
+**17.704 B frei** vor LBA 512 (vorher 1.116 B). Image-SHA256
+`c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+Volle lokale Suite: **195/195 grün in 229,3 s**.
+
 ## Unveröffentlicht — 21.12.2026 (Heap: Koaleszenz, Split, calloc und stats)
 
 ### User-Space-Heap (`lib/std.gen`)

@@ -282,6 +282,62 @@ class TestOptimizer(unittest.TestCase):
         self.assertEqual(m0.exit_code, m3.exit_code)
 
 
+class TestDeadFunctionElimination(unittest.TestCase):
+    def test_unreachable_std_functions_and_cycles_are_removed(self):
+        source = """
+        use std;
+        fn dead_cycle_a() -> int { return dead_cycle_b(); }
+        fn dead_cycle_b() -> int { return dead_cycle_a(); }
+        fn dead_with_string() -> int {
+            puts("DEAD_STRING_MARKER");
+            return 7;
+        }
+        fn main() -> int { return 5; }
+        """
+        res = Compiler(opt_level=1).compile_source(source, "dce.gen")
+        asm = res.assembly
+        self.assertIn("fn_main:", asm)
+        self.assertNotIn("fn_heap_alloc:", asm)
+        self.assertNotIn("fn_print_int:", asm)
+        self.assertNotIn("fn_dead_cycle_a:", asm)
+        self.assertNotIn("fn_dead_with_string:", asm)
+        self.assertNotIn("DEAD_STRING_MARKER", res.analysis.strings)
+        m, _ = run_program(source, opt=1)
+        self.assertIsNone(m.fault)
+        self.assertEqual(m.exit_code, 5)
+
+    def test_fnptr_trap_handler_and_global_initializer_stay_reachable(self):
+        source = """
+        var handler: ptr = fnptr(target);
+        var interrupt_handler: ptr = fnptr(trap_handler);
+        fn target() -> int { return 41; }
+        fn trap_handler() -> int { return 7; }
+        fn dead() -> int { return 99; }
+        fn main() -> int {
+            let local_handler: ptr = fnptr(local_handler_fn);
+            return call_ptr(handler) + call_ptr(interrupt_handler) + call_ptr(local_handler);
+        }
+        fn local_handler_fn() -> int { return 3; }
+        """
+        for opt in (1, 2, 3):
+            with self.subTest(opt=opt):
+                m, res = run_program(source, opt=opt)
+                self.assertIsNone(m.fault)
+                self.assertEqual(m.exit_code, 51)
+                asm = res.assembly
+                for kept in ("target", "trap_handler", "local_handler_fn"):
+                    self.assertIn(f"fn_{kept}:", asm)
+                self.assertNotIn("fn_dead:", asm)
+                self.assertIn("g_handler:", asm)
+                self.assertIn("g_interrupt_handler:", asm)
+
+    def test_global_fnptr_initializer_is_checked(self):
+        err = compile_error("var h: ptr = fnptr(missing);\nfn main() -> int { return 0; }")
+        self.assertIn("fnptr", err.message)
+        err = compile_error("var h: int = fnptr(main);\nfn main() -> int { return 0; }")
+        self.assertIn("initializer", err.message)
+
+
 class TestDiagnostics(unittest.TestCase):
     def test_diagnostic_cases(self):
         cases = [
@@ -870,8 +926,10 @@ class TestIRBackend(unittest.TestCase):
                     self.assertEqual(normalize(m_ir.output), normalize(m_stack.output))
                 self.assertLess(m_ir.retired, m_stack.retired)
             self.assertIsNotNone(ir_res.ir_stats)
-            self.assertGreater(ir_res.ir_stats.blocks, 100)
-            self.assertGreater(ir_res.ir_stats.cfg_edges, 100)
+            # Dead-function elimination removes unused std helpers, so the
+            # two apps still contain many blocks/edges but fewer than before.
+            self.assertGreater(ir_res.ir_stats.blocks, 50)
+            self.assertGreater(ir_res.ir_stats.cfg_edges, 50)
         # fib must be at least 20% shorter dynamically on the IR path.
         fib_stack, _ = compile_app("fib", 1)
         fib_ir, _ = compile_app("fib", 2)

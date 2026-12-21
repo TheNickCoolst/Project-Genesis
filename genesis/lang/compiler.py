@@ -11,6 +11,7 @@ from .lexer import tokenize, LexError
 from .parser import Parser, ParseError
 from .sema import Analyzer, SemaError, Analysis
 from .optimizer import optimize, OptStats
+from .dce import eliminate_dead_functions
 from .codegen import CodeGenerator, CodegenError
 from .ir import build_ir, IRError
 from .ir_codegen import IRCodeGenerator, IRStats
@@ -142,6 +143,7 @@ class Compiler:
             analysis = Analyzer(program).analyze()
         except SemaError as exc:
             raise CompileError(Diagnostic(filename, exc.line, exc.col, "types", exc.message, exc.hint)) from exc
+        eliminate_dead_functions(program, analysis, entry_symbol)
         program, stats = optimize(program, self.opt_level)
         backend = "stack"
         ir_stats = None
