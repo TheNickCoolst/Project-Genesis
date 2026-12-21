@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (TD-22: Build-Reproduzierbarkeit prüfen)
+
+### Build-Tool und Tests
+- `tools/build.py --check-reproducible`: baut zweimal in temporäre Ordner und
+  vergleicht den SHA256 des Disk-Images; bei Abweichung Exit-Code 1. Der normale
+  Build und das Standard-Image bleiben unverändert.
+- `build/manifest.json` enthält jetzt `host` mit Python-Version, Implementation,
+  System und Maschine, damit Unterschiede zwischen Umgebungen nachvollziehbar sind.
+- Neuer Test `test_build_check_reproducible_option` in `tests/test_cli.py`;
+  `test_build_manifest_matches_artifacts` prüft die `host`-Felder.
+- Doku-Zahlen per `tools/sync_doc_counts.py` auf 217 Tests nachgezogen (CLI-Modul
+  17 → 18); `TECHNICAL_DEBT.md` TD-22 als teilweise behoben markiert (offen:
+  Vergleich über verschiedene Hosts/Python-Versionen/Container).
+- Standard-Image unverändert: Kernel 243.448 B, Image-SHA256
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+- Volle lokale Suite: **217/217 grün in 111,2 s**; `tools/sync_doc_counts.py` hat
+  die Lauf-Metadaten danach automatisch aktualisiert.
+
 ## Unveröffentlicht — 21.12.2026 (TD-25: Hilfe-Beispiele je Unterbefehl)
 
 ### CLI und Tests

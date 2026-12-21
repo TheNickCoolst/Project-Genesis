@@ -1,5 +1,11 @@
 {
   "opt_level": 1,
+  "host": {
+    "python": "3.13.13",
+    "implementation": "CPython",
+    "system": "Darwin",
+    "machine": "arm64"
+  },
   "artifacts": {
     "kernel.gex": {
       "bytes": 243448,

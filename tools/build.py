@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Build the complete bootable GENESIS disk image.
 
-Usage: python3 tools/build.py [--opt 1]
+Usage: python3 tools/build.py [--opt 1] [--check-reproducible]
 Outputs: build/genesis.img, build/kernel.gex, build/boot.bin, build/apps/*.gx
+
+--check-reproducible builds twice into temporary directories and fails if the
+two disk images differ byte for byte.  The manifest records the host Python and
+platform so differences between environments can be traced.
 """
 from __future__ import annotations
 
@@ -10,8 +14,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import platform
 import struct
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -82,12 +88,12 @@ run monitor.gx
 """
 
 
-def compile_boot() -> bytes:
+def compile_boot(out_dir: Path = BUILD) -> bytes:
     source = (ROOT / "os" / "boot.asm").read_text(encoding="utf-8")
     obj = Assembler().assemble(source, "os/boot.asm", entry="_start")
     exe = link_objects([obj], entry="_start", load_addr=BOOT_LOAD)
     payload = exe.payload()
-    (BUILD / "boot.bin").write_bytes(payload)
+    (out_dir / "boot.bin").write_bytes(payload)
     if len(payload) > 512:
         raise RuntimeError(f"bootloader too large: {len(payload)} > 512 bytes")
     return payload
@@ -97,19 +103,29 @@ def compile_program(path: Path, load_addr: int, entry_symbol: str, opt: int):
     return Compiler(opt_level=opt).compile_file(path, load_addr=load_addr, entry_symbol=entry_symbol)
 
 
-def build(opt: int = 1, verbose: bool = True) -> dict:
-    BUILD.mkdir(exist_ok=True)
-    (BUILD / "apps").mkdir(exist_ok=True)
-    manifest: dict = {"opt_level": opt, "artifacts": {}}
+def build(opt: int = 1, verbose: bool = True, out_dir: Path | None = None) -> dict:
+    out = BUILD if out_dir is None else Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "apps").mkdir(exist_ok=True)
+    manifest: dict = {
+        "opt_level": opt,
+        "host": {
+            "python": platform.python_version(),
+            "implementation": platform.python_implementation(),
+            "system": platform.system(),
+            "machine": platform.machine(),
+        },
+        "artifacts": {},
+    }
 
-    boot_payload = compile_boot()
+    boot_payload = compile_boot(out)
     if verbose:
         print(f"[build] bootloader: {len(boot_payload)} bytes (limit 512)")
 
     kernel_res = compile_program(ROOT / "os" / "kernel.gen", KERNEL_LOAD, "_start", opt)
     kernel_exe = kernel_res.executable
     kernel_bytes = kernel_exe.to_bytes()
-    (BUILD / "kernel.gex").write_bytes(kernel_bytes)
+    (out / "kernel.gex").write_bytes(kernel_bytes)
     manifest["artifacts"]["kernel.gex"] = {
         "bytes": len(kernel_bytes), "code": kernel_exe.code_size, "data": kernel_exe.data_size,
         "entry": f"0x{kernel_exe.entry:08x}", "fnv1a": f"0x{fnv1a32(kernel_bytes[32:]):08x}",
@@ -128,7 +144,7 @@ def build(opt: int = 1, verbose: bool = True) -> dict:
         res = compile_program(source_path, APP_LOAD, "fn_main", opt)
         exe = res.executable
         data = exe.to_bytes()
-        (BUILD / "apps" / disk_name).write_bytes(data)
+        (out / "apps" / disk_name).write_bytes(data)
         # Verify with the host loader before putting it on the disk.
         from genesis.formats import parse_executable
         parsed = parse_executable(data)
@@ -147,26 +163,44 @@ def build(opt: int = 1, verbose: bool = True) -> dict:
     if fsck_code != 0:
         raise RuntimeError("generated filesystem failed fsck")
     disk = build_disk_image(boot_payload, kernel_bytes, fs)
-    image_path = BUILD / "genesis.img"
+    image_path = out / "genesis.img"
     image_path.write_bytes(disk)
     manifest["artifacts"]["genesis.img"] = {
         "bytes": len(disk), "sha256": hashlib.sha256(disk).hexdigest(),
         "fs_lba": FS_LBA, "fs_blocks": FS_BLOCKS, "block_size": BLOCK,
         "files": len(fs.list_dir()),
     }
-    (BUILD / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     if verbose:
         print(f"[build] disk: {image_path} ({len(disk)} bytes, {len(fs.list_dir())} files in GFS1)")
         print(f"[build] sha256: {hashlib.sha256(disk).hexdigest()}")
     return manifest
 
 
+def check_reproducible(opt: int = 1, verbose: bool = True) -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        first = build(opt=opt, verbose=False, out_dir=Path(tmp) / "first")
+        second = build(opt=opt, verbose=False, out_dir=Path(tmp) / "second")
+        sha1 = first["artifacts"]["genesis.img"]["sha256"]
+        sha2 = second["artifacts"]["genesis.img"]["sha256"]
+        if sha1 != sha2:
+            print(f"reproducibility check FAILED: {sha1} != {sha2}", file=sys.stderr)
+            return 1
+        if verbose:
+            print(f"[build] reproducible: {sha1} (2 identical builds, opt {opt})")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build GENESIS disk image")
     parser.add_argument("--opt", type=int, default=1, choices=[0, 1, 2, 3])
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--check-reproducible", action="store_true",
+                        help="build twice into temporary directories and compare the disk image hash")
     args = parser.parse_args(argv)
     try:
+        if args.check_reproducible:
+            return check_reproducible(opt=args.opt, verbose=not args.quiet)
         build(opt=args.opt, verbose=not args.quiet)
     except (CompileError, AssemblyError, LinkError, RuntimeError, ValueError) as exc:
         print(f"BUILD FAILED: {exc}", file=sys.stderr)
