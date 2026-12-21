@@ -45,7 +45,7 @@ den User-Mode-Änderungen nicht neu gemessen; siehe `BENCHMARKS.md`.
 - **Dokumentation:** alle 30 geforderten Dokumente, Benutzer- und Entwicklerhandbuch,
   maschinenlesbarer Zustand `project_state.json`.
 - **Tests:** **209/209 bestanden** (0 fehlgeschlagen, 0 Fehler, 0 übersprungen) im
-  Lauf vom 2026-12-21T08:59:50Z (104,190 s; `build/test_results.json`; Signale/Kill,
+  Lauf vom 2026-12-21T09:10:38Z (104,179 s; `build/test_results.json`; Signale/Kill,
   IPC-Warteschlangen mit blockierendem Empfang und Heap-`free` ergänzt; davor 178/178
   mit Prioritäten/Zeitlimits/IPC) — ursprünglich
   vollständigen Lauf in 323,439 s inkl. Auto-Rebuild (Fast-Lauf 174 bestanden/2

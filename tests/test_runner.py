@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import contextlib
-import importlib
 import io
 from pathlib import Path
-import re
+import subprocess
+import sys
 import unittest
 
 from tools import test_runner
@@ -70,43 +70,10 @@ class TestTestRunner(unittest.TestCase):
         self.assertNotIn("Ran ", out)
 
     def test_documented_test_counts_match_discovered_suite(self):
-        loader = unittest.defaultTestLoader
-        count = loader.discover(str(ROOT / "tests"), pattern="test_*.py").countTestCases()
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        results = (ROOT / "TEST_RESULTS.md").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"Automatisierte Tests \((\d+) Tests", readme), [str(count)])
-        self.assertEqual(re.findall(r"tests/\s+(\d+) unittest-Tests", readme), [str(count)])
-        self.assertEqual(re.findall(r"\| Tests gesamt \| \*\*(\d+)\*\* \|", results), [str(count)])
-        self.assertEqual(re.findall(r"\| bestanden \| \*\*(\d+)\*\* \|", results), [str(count)])
-        self.assertEqual(re.findall(r"\| \*\*Gesamt\*\* \| \*\*(\d+)\*\* \|", results), [str(count)])
-        modules = {}
-        for path in sorted((ROOT / "tests").glob("test_*.py")):
-            module = importlib.import_module(f"tests.{path.stem}")
-            modules[path.stem] = loader.loadTestsFromModule(module).countTestCases()
-        documented = {name: int(num) for name, num in re.findall(
-            r"\| `tests/(test_\w+)\.py` \| \*{0,2}(\d+)\*{0,2} \|", results)}
-        self.assertEqual(documented, modules)
-
-        project_state = (ROOT / "PROJECT_STATE.md").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"\*\*(\d+)/\d+ bestanden\*\*", project_state), [str(count)])
-        breakdown = re.findall(
-            r"\*\*Tests gesamt (\d+):\*\*\s+ISA (\d+), CPU (\d+), Toolchain (\d+), Sprache (\d+), "
-            r"FS (\d+), Debugger (\d+),\s+Boot (\d+).*?CLI (\d+), Runner (\d+)",
-            project_state, re.S)
-        self.assertEqual(len(breakdown), 1)
-        total, isa, cpu, toolchain, lang, fs, debug, boot, cli, runner = (int(v) for v in breakdown[0])
-        self.assertEqual(total, count)
-        self.assertEqual(
-            {"test_isa": isa, "test_cpu": cpu, "test_toolchain": toolchain, "test_lang": lang,
-             "test_fs": fs, "test_debug": debug, "test_boot": boot, "test_cli": cli,
-             "test_runner": runner},
-            modules)
-
-        final_report = (ROOT / "FINAL_REPORT.md").read_text(encoding="utf-8")
-        self.assertEqual(re.findall(r"\*\*(\d+)/\d+ bestanden\*\*", final_report), [str(count)])
-        self.assertEqual(re.findall(r"(\d+) grüne Tests", final_report), [str(count)])
-        self.assertEqual(re.findall(r"\((\d+) substanzielle\)", final_report), [str(count)])
-        self.assertEqual(re.findall(r"durch\s+(\d+)\s+Tests", final_report), [str(count)])
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "sync_doc_counts.py"), "--check"],
+            cwd=ROOT, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
