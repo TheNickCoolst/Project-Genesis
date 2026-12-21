@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import struct
 import unittest
+from unittest.mock import patch
 
 from tests.helpers import assemble_object, run_assembly
 from genesis import isa
@@ -765,6 +766,60 @@ class TestUserModeContextAndTimer(unittest.TestCase):
         m.run(1000)
         self.assertIsNone(m.fault)
         self.assertEqual(m.exit_code, EXC_TIMER)
+
+    def test_timer_paths_deterministic_and_wall_clock_match(self):
+        src = """
+        _start:
+          la t0, handler
+          csrw 0x103, t0
+          csrr t0, 0x105
+          addi t0, t0, 5
+          csrw 0x108, t0
+          movi t0, 2
+          csrw 0x100, t0
+        loop:
+          addi a0, a0, 1
+          j loop
+        handler:
+          csrw 0x108, zero
+          li t1, 0x10000000
+          movi t2, 84
+          sw t2, 0(t1)
+          csrr a0, 0x102
+          exit a0
+        """
+        obj = assemble_object(src, "timer_paths.asm", entry="_start")
+        exe = link_objects([obj], entry="_start", load_addr=0x10000)
+        data = exe.to_bytes()
+
+        def run_machine(deterministic, clock_calls):
+            m = Machine(deterministic=deterministic)
+            m.load_executable(data)
+            m._start_time = 0.0
+
+            def clock():
+                clock_calls.append(m.cycles)
+                return (m.cycles + 0.5) / 1_000_000
+
+            with patch("genesis.cpu.time.monotonic", clock):
+                m.run(1000)
+            return m
+
+        det_calls, wall_calls = [], []
+        det = run_machine(True, det_calls)
+        wall = run_machine(False, wall_calls)
+
+        # The deterministic branch compares cycles directly; the wall-clock
+        # branch goes through _timer_pending() -> _timer_value() -> monotonic.
+        self.assertEqual(det_calls, [])
+        self.assertTrue(wall_calls)
+        self.assertEqual(det.exit_code, EXC_TIMER)
+        self.assertEqual(wall.exit_code, EXC_TIMER)
+        self.assertEqual(det.output, b"T")
+        self.assertEqual(wall.output, bytes(det.output))
+        self.assertEqual(wall.cycles, det.cycles)
+        self.assertEqual(wall.retired, det.retired)
+        self.assertEqual(wall.regs[:5], det.regs[:5])
 
 
 class TestDevicesAndDeterminism(unittest.TestCase):

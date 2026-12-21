@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## Unveröffentlicht — 21.12.2026 (Test: Timer-Pfade deterministisch vs. Wanduhr)
+
+### Tests
+- Neuer Test `test_timer_paths_deterministic_and_wall_clock_match` in
+  `tests/test_cpu.py` führt dasselbe Timer-Programm auf beiden Zweigen aus:
+  `deterministic=True` nutzt den Direktvergleich `cycles >= compare`,
+  `deterministic=False` läuft über `_timer_pending()` → `_timer_value()` →
+  `time.monotonic` (gestellte Uhr, ein Tick pro Zyklus).
+- Geprüft: Im deterministischen Lauf wird die Uhr nie gelesen (0 Aufrufe), im
+  Wanduhr-Lauf schon. Beide Läufe liefern denselben Exit-Code `EXC_TIMER`, dieselbe
+  Ausgabe (`T`), dieselben Zyklen, `retired` und Register `a0`–`a4`.
+- Volle lokale Suite: **207/207 grün in 110,2 s** (Testausführung 106,9 s).
+- Keine Änderung an `genesis/cpu.py`; Standard-Image-SHA256 unverändert
+  `c11880e779b9ad9a6709eda1683e4f52024c90402ac8f95d9742e776403eaf32`.
+
 ## Unveröffentlicht — 21.12.2026 (Timer-Check im Slow-Path)
 
 ### Interpreter (`genesis/cpu.py`, nur Timer-Vergleich in `step()`/`run()`)
