@@ -267,6 +267,35 @@ class TestCLI(unittest.TestCase):
         for command in ("build", "boot", "run", "compile", "fsck", "test"):
             self.assertIn(command, r.stdout)
 
+    def test_disasm_start_and_count_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "prog.gen"
+            src.write_text("fn main() -> int { return 1; }\n")
+            exe = Path(tmp) / "prog.gex"
+            r = cli("compile", str(src), "-o", str(exe), "--quiet")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            full = cli("disasm", str(exe))
+            self.assertEqual(full.returncode, 0, full.stderr)
+            lines = [line for line in full.stdout.splitlines() if ":" in line and "0001" in line]
+            self.assertGreater(len(lines), 2)
+            r = cli("disasm", str(exe), "--start", "0x10008", "--count", "2")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            limited = [line for line in r.stdout.splitlines() if line.startswith("  0001")]
+            self.assertEqual(len(limited), 2)
+            self.assertTrue(limited[0].startswith("  00010008:"))
+            self.assertTrue(limited[1].startswith("  0001000c:"))
+            r = cli("disasm", str(exe), "--count", "1")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(len([l for l in r.stdout.splitlines() if l.startswith("  0001")]), 1)
+            for bad_args, message in (
+                    (("--start", "0x10006"), "not word aligned"),
+                    (("--start", "0x999999"), "outside the code range"),
+                    (("--count", "-1"), "must not be negative")):
+                r = cli("disasm", str(exe), *bad_args)
+                self.assertEqual(r.returncode, 1, bad_args)
+                self.assertIn(message, r.stderr)
+                self.assertEqual(r.stdout, "")
+
     def test_cli_misc_outputs_and_test_flags(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "prog.gen"
